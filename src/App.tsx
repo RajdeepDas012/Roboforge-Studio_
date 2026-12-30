@@ -1,0 +1,750 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Cable,
+  Camera,
+  Cloud,
+  Compass,
+  Eye,
+  Grid3x3,
+  LogOut,
+  MousePointer2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Play,
+  RotateCcw,
+  Video,
+  Wrench,
+} from 'lucide-react';
+import { CloudModal } from './components/CloudModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LeftSidebar } from './components/LeftSidebar';
+import { RightSidebar } from './components/RightSidebar';
+import { Viewport3D } from './components/Viewport3D';
+import { useFirebaseAuth } from './firebase/FirebaseProvider';
+import type { SavedRobotProject } from './firebase/projects';
+import { getPartDef, getPresetData, isMcuType } from './sim/catalog';
+import type {
+  AppMode,
+  BuildTool,
+  CameraPreset,
+  ManualInputState,
+  McuPartType,
+  PartType,
+  PlacedPart,
+  PresetKey,
+  RightTab,
+  SerialEntry,
+  TelemetrySnapshot,
+  WireConnection,
+} from './types/robotics';
+
+const INITIAL_PRESET = getPresetData('car');
+
+const INITIAL_TELEMETRY: TelemetrySnapshot = {
+  ultrasonicCm: 400,
+  altitudeM: 0,
+  speedMs: 0,
+  pitchDeg: 0,
+  rollDeg: 0,
+  yawDeg: 0,
+  motorLeft: 0,
+  motorRight: 0,
+  servoAngle: 90,
+  throttles: [0, 0, 0, 0],
+  simTime: 0,
+  x: 0,
+  z: 0,
+  robotKind: 'car',
+  colliding: false,
+  activePins: {},
+};
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export default function App() {
+  const { user, signingIn, signInWithGoogle, signOutUser } = useFirebaseAuth();
+
+  // Workspace layout state
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [cloudOpen, setCloudOpen] = useState(false);
+
+  // Project / Robot state
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [projectName, setProjectName] = useState(INITIAL_PRESET.name);
+  const [presetType, setPresetType] = useState<'car' | 'drone' | 'custom'>(INITIAL_PRESET.presetType);
+  const [parts, setParts] = useState<PlacedPart[]>(INITIAL_PRESET.components);
+  const [wires, setWires] = useState<WireConnection[]>(INITIAL_PRESET.wires);
+  const [code, setCode] = useState<string>(INITIAL_PRESET.code);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [detectedLanguage, setDetectedLanguage] = useState<'arduino-cpp' | 'hybrid-js'>('arduino-cpp');
+  const [codeWarnings, setCodeWarnings] = useState<string[]>([]);
+
+  // Interaction & simulation mode state
+  const [mode, setMode] = useState<AppMode>('build');
+  const [buildTool, setBuildTool] = useState<BuildTool>('select');
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('chase');
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
+  const [pendingPin, setPendingPin] = useState<{ partId: string; pinId: string } | null>(null);
+  const [rightTab, setRightTab] = useState<RightTab>('code');
+
+  // Nonces for imperative viewport triggers
+  const [runNonce, setRunNonce] = useState(0);
+  const [resetNonce, setResetNonce] = useState(0);
+  const [frameNonce, setFrameNonce] = useState(0);
+
+  // Telemetry & Serial Console
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
+  const [ultrasonicHistory, setUltrasonicHistory] = useState<number[]>(() => Array(32).fill(400));
+  const [serialLogs, setSerialLogs] = useState<SerialEntry[]>([]);
+  const serialIdRef = useRef(1);
+
+  // Manual Override ref shared directly with physics loop
+  const [manualEnabled, setManualEnabled] = useState(false);
+  const manualRef = useRef<ManualInputState>({
+    overrideEnabled: false,
+    forward: 0,
+    turn: 0,
+    throttle: 52,
+    pitchCmd: 0,
+    rollCmd: 0,
+    yawCmd: 0,
+    leftMotor: 0,
+    rightMotor: 0,
+    servoAngle: 90,
+  });
+
+  const handleManualEnabledChange = useCallback((enabled: boolean) => {
+    setManualEnabled(enabled);
+    manualRef.current.overrideEnabled = enabled;
+  }, []);
+
+  const pushSerial = useCallback((level: 'info' | 'warn' | 'error', message: string, simTime: number) => {
+    setSerialLogs((prev) => {
+      const next = [...prev, { id: serialIdRef.current++, time: simTime, level, message }];
+      return next.length > 160 ? next.slice(next.length - 160) : next;
+    });
+  }, []);
+
+  const handleCodeMeta = useCallback((lang: 'arduino-cpp' | 'hybrid-js', warnings: string[]) => {
+    setDetectedLanguage(lang);
+    setCodeWarnings(warnings);
+  }, []);
+
+  const activeBoardType: McuPartType =
+    (parts.find((p) => isMcuType(p.type))?.type as McuPartType | undefined) ?? 'esp32';
+
+  const handleChangeBoard = useCallback((nextType: McuPartType) => {
+    const def = getPartDef(nextType);
+    const validPinIds = new Set(def.pins.map((p) => p.id));
+    const existing = parts.find((p) => isMcuType(p.type));
+    if (existing) {
+      setParts((prev) =>
+        prev.map((p) =>
+          p.id === existing.id
+            ? { ...p, type: nextType, label: def.name.split(' ')[0] }
+            : p
+        )
+      );
+      setWires((prev) =>
+        prev.filter((w) => {
+          if (w.fromPartId === existing.id && !validPinIds.has(w.fromPinId)) return false;
+          if (w.toPartId === existing.id && !validPinIds.has(w.toPinId)) return false;
+          return true;
+        })
+      );
+      setSelectedPartId(existing.id);
+    } else {
+      const id = makeId(nextType.replace(/-/g, '_'));
+      setParts((prev) =>
+        prev.length >= 40
+          ? prev
+          : [
+              ...prev,
+              {
+                id,
+                type: nextType,
+                label: def.name.split(' ')[0],
+                position: [0, def.defaultMountHeight, 0],
+                rotationY: 0,
+              },
+            ]
+      );
+      setSelectedPartId(id);
+    }
+    setPresetType('custom');
+    pushSerial('info', `Target board switched to ${def.name}.`, telemetry.simTime);
+  }, [parts, pushSerial, telemetry.simTime]);
+
+  const handleTelemetry = useCallback((snap: TelemetrySnapshot) => {
+    setTelemetry(snap);
+    setUltrasonicHistory((prev) => {
+      const next = prev.length >= 36 ? prev.slice(prev.length - 35) : [...prev];
+      next.push(snap.ultrasonicCm);
+      return next;
+    });
+  }, []);
+
+  const loadPreset = useCallback((key: PresetKey) => {
+    const data = getPresetData(key);
+    setProjectId(null);
+    setProjectName(data.name);
+    setPresetType(data.presetType);
+    setParts(data.components);
+    setWires(data.wires);
+    setCode(data.code);
+    setCodeError(null);
+    setSelectedPartId(null);
+    setPendingPin(null);
+    setSerialLogs([]);
+    setUltrasonicHistory(Array(32).fill(400));
+    setMode('build');
+    setResetNonce((n) => n + 1);
+    setFrameNonce((n) => n + 1);
+  }, []);
+
+  const handleLoadCloudProject = useCallback((proj: SavedRobotProject) => {
+    setProjectId(proj.id);
+    setProjectName(proj.name);
+    setPresetType(proj.presetType);
+    setParts(proj.components);
+    setWires(proj.wires);
+    setCode(proj.code);
+    setCodeError(null);
+    setSelectedPartId(null);
+    setPendingPin(null);
+    setSerialLogs([]);
+    setMode('build');
+    setResetNonce((n) => n + 1);
+    setFrameNonce((n) => n + 1);
+  }, []);
+
+  const addPart = useCallback((type: PartType, customPos?: [number, number, number]) => {
+    const def = getPartDef(type);
+    const id = makeId(type.replace(/-/g, '_'));
+    const offset = (parts.length % 5) * 0.12 - 0.24;
+    const position: [number, number, number] = customPos
+      ? [customPos[0], def.defaultMountHeight, customPos[2]]
+      : [Math.round(offset * 100) / 100, def.defaultMountHeight, 0];
+    setParts((prev) => {
+      if (prev.length >= 40) return prev;
+      return [...prev, { id, type, label: def.name.split(' ')[0], position, rotationY: 0 }];
+    });
+    setSelectedPartId(id);
+    setPresetType('custom');
+  }, [parts.length]);
+
+  const handleMovePart = useCallback((id: string, pos: [number, number, number]) => {
+    setParts((prev) => prev.map((p) => (p.id === id ? { ...p, position: pos } : p)));
+  }, []);
+
+  const handleRotatePart = useCallback((id: string) => {
+    setParts((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, rotationY: p.rotationY + Math.PI / 2 } : p))
+    );
+  }, []);
+
+  const handleDuplicatePart = useCallback((id: string) => {
+    setParts((prev) => {
+      if (prev.length >= 40) return prev;
+      const src = prev.find((p) => p.id === id);
+      if (!src) return prev;
+      const copyId = makeId(src.type.replace(/-/g, '_'));
+      setSelectedPartId(copyId);
+      return [
+        ...prev,
+        {
+          ...src,
+          id: copyId,
+          label: `${src.label} Copy`,
+          position: [src.position[0] + 0.25, src.position[1], src.position[2] + 0.25],
+        },
+      ];
+    });
+  }, []);
+
+  const handleDeletePart = useCallback((id: string) => {
+    setParts((prev) => prev.filter((p) => p.id !== id));
+    setWires((prev) => prev.filter((w) => w.fromPartId !== id && w.toPartId !== id));
+    setSelectedPartId((cur) => (cur === id ? null : cur));
+    setPendingPin((cur) => (cur?.partId === id ? null : cur));
+  }, []);
+
+  const handleDeleteWire = useCallback((id: string) => {
+    setWires((prev) => prev.filter((w) => w.id !== id));
+  }, []);
+
+  const handlePinClick = useCallback((partId: string, pinId: string) => {
+    setPendingPin((prev) => {
+      if (!prev) return { partId, pinId };
+      if (prev.partId === partId && prev.pinId === pinId) return null;
+      if (prev.partId === partId) return { partId, pinId };
+
+      const fromPart = parts.find((p) => p.id === prev.partId);
+      const fromDef = fromPart ? getPartDef(fromPart.type) : null;
+      const fromPin = fromDef?.pins.find((p) => p.id === prev.pinId);
+      const color = fromPin?.defaultColor || '#f59e0b';
+
+      setWires((cur) => {
+        if (cur.length >= 80) return cur;
+        const exists = cur.some(
+          (w) =>
+            (w.fromPartId === prev.partId &&
+              w.fromPinId === prev.pinId &&
+              w.toPartId === partId &&
+              w.toPinId === pinId) ||
+            (w.fromPartId === partId &&
+              w.fromPinId === pinId &&
+              w.toPartId === prev.partId &&
+              w.toPinId === prev.pinId)
+        );
+        if (exists) return cur;
+        return [
+          ...cur,
+          {
+            id: makeId('w'),
+            fromPartId: prev.partId,
+            fromPinId: prev.pinId,
+            toPartId: partId,
+            toPinId: pinId,
+            color,
+          },
+        ];
+      });
+      return null;
+    });
+  }, [parts]);
+
+  const handleUploadAndRun = useCallback(() => {
+    setSerialLogs([]);
+    setMode('play');
+    setManualEnabled(false);
+    manualRef.current.overrideEnabled = false;
+    setResetNonce((n) => n + 1);
+    setRunNonce((n) => n + 1);
+    setRightTab('serial');
+  }, []);
+
+  const toggleMode = useCallback((next: AppMode) => {
+    setPendingPin(null);
+    if (next === 'play') {
+      setSerialLogs([]);
+    }
+    setMode(next);
+  }, []);
+
+  const cycleCameraPreset = useCallback(() => {
+    setCameraPreset((cur) => {
+      if (cur === 'chase') return 'orbit';
+      if (cur === 'orbit') return 'fpv';
+      return 'chase';
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (mode !== 'play') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
+      if (e.code === 'KeyC' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        cycleCameraPreset();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode, cycleCameraPreset]);
+
+  const currentZone =
+    telemetry.x < -12
+      ? 'City Grid'
+      : telemetry.x > 12
+      ? 'Warehouse'
+      : telemetry.z < -17
+      ? 'North Overpass'
+      : telemetry.z > 17
+      ? 'South Deck'
+      : 'Central Plaza';
+
+  return (
+    <ErrorBoundary>
+      <div className="w-screen h-screen flex flex-col bg-[#111418] text-[#eef2f6] overflow-hidden select-none">
+        {/* TOP IDE TOOLBAR */}
+        <header className="h-12 shrink-0 px-3 border-b border-[#2a323e] bg-[#14181d] flex items-center justify-between gap-4">
+          {/* Left: Brand Wordmark + Left Drawer Toggle */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLeftOpen((v) => !v)}
+              title={leftOpen ? 'Hide Components' : 'Show Components'}
+              className="p-1.5 rounded hover:bg-[#232a34] text-[#98a6b8] hover:text-[#eef2f6] cursor-pointer"
+            >
+              {leftOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+            </button>
+            <span className="font-display text-base font-semibold tracking-tight text-[#eef2f6] whitespace-nowrap shrink-0">
+              RoboForge
+            </span>
+          </div>
+
+          {/* Center: Load Preset Dropdown + Build/Play Toggle + Reset */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <select
+              aria-label="Load Preset"
+              value=""
+              onChange={(e) => {
+                const v = e.target.value as PresetKey | '';
+                if (v) loadPreset(v);
+              }}
+              className="h-8 px-2.5 rounded-md bg-[#1c222a] border border-[#2a323e] text-xs text-[#eef2f6] cursor-pointer"
+            >
+              <option value="">Load Preset…</option>
+              <option value="car">Obstacle-Avoiding 4WD RoboCar</option>
+              <option value="drone">Quadcopter Drone (Alt Hold)</option>
+              <option value="blank">Blank Workbench</option>
+            </select>
+
+            <div className="flex items-center p-0.5 rounded-md bg-[#1c222a] border border-[#2a323e] shrink-0">
+              <button
+                type="button"
+                onClick={() => toggleMode('build')}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'build'
+                    ? 'bg-[#2c3543] text-[#eef2f6]'
+                    : 'text-[#8594a6] hover:text-[#eef2f6]'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>Build</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleMode('play')}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'play'
+                    ? 'bg-[#e87d2a] text-[#111418]'
+                    : 'text-[#8594a6] hover:text-[#eef2f6]'
+                }`}
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Play</span>
+              </button>
+            </div>
+
+            {mode === 'play' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSerialLogs([]);
+                  setResetNonce((n) => n + 1);
+                }}
+                title="Reset Robot Transform"
+                className="flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-[#1c222a] hover:bg-[#262f3b] border border-[#2a323e] text-xs text-[#cbd5e1] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Reset</span>
+              </button>
+            )}
+          </div>
+
+          {/* Right: Cloud Save + Google Auth + Right Drawer Toggle */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCloudOpen(true)}
+              className="flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-[#1c222a] hover:bg-[#262f3b] border border-[#2a323e] text-xs text-[#eef2f6] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Cloud className="w-3.5 h-3.5 text-[#e87d2a]" />
+              <span className="hidden md:inline">Projects</span>
+            </button>
+
+            {user ? (
+              <div className="flex items-center gap-1.5 pl-1">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'Account'}
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 rounded-full object-cover border border-[#3a4555]"
+                  />
+                ) : (
+                  <div className="w-7 h-7 rounded-full bg-[#2a323e] flex items-center justify-center text-[11px] font-semibold">
+                    {(user.displayName || user.email || 'U')[0].toUpperCase()}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void signOutUser()}
+                  title="Sign out"
+                  className="p-1.5 rounded hover:bg-[#232a34] text-[#8594a6] hover:text-[#eef2f6] cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => void signInWithGoogle()}
+                className="h-8 px-3 rounded-md bg-[#232a34] hover:bg-[#2e3745] text-xs font-medium text-[#eef2f6] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {signingIn ? 'Signing in…' : 'Sign In'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setRightOpen((v) => !v)}
+              title={rightOpen ? 'Hide Code & Telemetry' : 'Show Code & Telemetry'}
+              className="p-1.5 rounded hover:bg-[#232a34] text-[#98a6b8] hover:text-[#eef2f6] cursor-pointer"
+            >
+              {rightOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* 3-PANEL IDE BODY */}
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {leftOpen && (
+            <LeftSidebar
+              mode={mode}
+              parts={parts}
+              wires={wires}
+              selectedPartId={selectedPartId}
+              onAddPart={addPart}
+              onSelectPart={setSelectedPartId}
+              onRotatePart={handleRotatePart}
+              onMovePart={handleMovePart}
+              onDuplicatePart={handleDuplicatePart}
+              onDeletePart={handleDeletePart}
+              onDeleteWire={handleDeleteWire}
+            />
+          )}
+
+          {/* CENTER 3D VIEWPORT */}
+          <main className="relative flex-1 min-w-0 h-full overflow-hidden">
+            <Viewport3D
+              mode={mode}
+              buildTool={buildTool}
+              cameraPreset={cameraPreset}
+              parts={parts}
+              wires={wires}
+              selectedPartId={selectedPartId}
+              pendingPin={pendingPin}
+              code={code}
+              runNonce={runNonce}
+              resetNonce={resetNonce}
+              snapEnabled={snapEnabled}
+              frameNonce={frameNonce}
+              manualRef={manualRef}
+              onSelectPart={setSelectedPartId}
+              onMovePart={handleMovePart}
+              onDropNewPart={(type, pos) => addPart(type, pos)}
+              onPinClick={handlePinClick}
+              onTelemetry={handleTelemetry}
+              onSerial={pushSerial}
+              onCodeError={setCodeError}
+              onCodeMeta={handleCodeMeta}
+            />
+
+            {/* Compact floating viewport tool bar (solid rgba, NO backdrop-filter over WebGL) */}
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-md bg-[#161a20]/92 border border-[#2a323e] shadow-lg">
+              {mode === 'build' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBuildTool('select');
+                      setPendingPin(null);
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      buildTool === 'select' ? 'bg-[#e87d2a] text-[#111418]' : 'text-[#cbd5e1] hover:bg-[#232a34]'
+                    }`}
+                  >
+                    <MousePointer2 className="w-3.5 h-3.5" />
+                    <span>Select</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBuildTool('wire');
+                      setSelectedPartId(null);
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      buildTool === 'wire' ? 'bg-[#e87d2a] text-[#111418]' : 'text-[#cbd5e1] hover:bg-[#232a34]'
+                    }`}
+                  >
+                    <Cable className="w-3.5 h-3.5" />
+                    <span>Wire Pins</span>
+                  </button>
+                  <div className="w-px h-4 bg-[#2a323e] mx-0.5" />
+                  <button
+                    type="button"
+                    onClick={() => setSnapEnabled((s) => !s)}
+                    className={`flex items-center gap-1 px-2 py-1 rounded text-xs whitespace-nowrap cursor-pointer ${
+                      snapEnabled ? 'text-[#eef2f6] bg-[#262f3b]' : 'text-[#8594a6] hover:bg-[#232a34]'
+                    }`}
+                    title="Toggle 0.1m snap grid"
+                  >
+                    <Grid3x3 className="w-3.5 h-3.5" />
+                    <span>Snap</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFrameNonce((n) => n + 1)}
+                    className="flex items-center gap-1 px-2 py-1 rounded text-xs text-[#cbd5e1] hover:bg-[#232a34] whitespace-nowrap cursor-pointer"
+                    title="Reset camera view"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Frame</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  {(
+                    [
+                      { id: 'chase', label: 'Follow', icon: Compass },
+                      { id: 'orbit', label: 'Orbit', icon: Eye },
+                      { id: 'fpv', label: 'FPV', icon: Video },
+                      { id: 'top', label: 'Top', icon: Grid3x3 },
+                    ] as const
+                  ).map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setCameraPreset(id)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer ${
+                        cameraPreset === id ? 'bg-[#e87d2a] text-[#111418]' : 'text-[#cbd5e1] hover:bg-[#232a34]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                  <div className="w-px h-4 bg-[#2a323e] mx-0.5" />
+                  <button
+                    type="button"
+                    onClick={cycleCameraPreset}
+                    title="Cycle Follow / Orbit / FPV camera (shortcut: C)"
+                    className="flex items-center gap-1 px-2 py-1 rounded text-xs text-[#cbd5e1] hover:bg-[#232a34] whitespace-nowrap cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span className="font-mono text-[10px]">C</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* First-Person Robot Camera Viewfinder HUD (pointer-events-none, NO backdrop-filter) */}
+            {mode === 'play' && cameraPreset === 'fpv' && (
+              <div className="pointer-events-none absolute inset-0 z-10">
+                {/* Corner viewfinder brackets */}
+                <div className="absolute top-14 left-5 w-6 h-6 border-t-2 border-l-2 border-[#eef2f6]/75" />
+                <div className="absolute top-14 right-5 w-6 h-6 border-t-2 border-r-2 border-[#eef2f6]/75" />
+                <div className="absolute bottom-14 left-5 w-6 h-6 border-b-2 border-l-2 border-[#eef2f6]/75" />
+                <div className="absolute bottom-14 right-5 w-6 h-6 border-b-2 border-r-2 border-[#eef2f6]/75" />
+
+                {/* Center reticle crosshair */}
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10">
+                  <div className="absolute top-1/2 left-0 w-3 h-px bg-[#eef2f6]/80" />
+                  <div className="absolute top-1/2 right-0 w-3 h-px bg-[#eef2f6]/80" />
+                  <div className="absolute left-1/2 top-0 w-px h-3 bg-[#eef2f6]/80" />
+                  <div className="absolute left-1/2 bottom-0 w-px h-3 bg-[#eef2f6]/80" />
+                  <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full border border-[#e87d2a]" />
+                </div>
+
+                {/* Top FPV camera readout */}
+                <div className="absolute top-14 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded bg-[#111418]/70 font-mono text-[10px] tracking-wider text-[#eef2f6] uppercase">
+                  FPV · {telemetry.robotKind === 'drone' ? 'Airframe Cam' : 'Nose Cam'} · {currentZone}
+                </div>
+              </div>
+            )}
+
+            {/* Wire mode prompt banner */}
+            {mode === 'build' && buildTool === 'wire' && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded-md bg-[#161a20]/94 border border-[#2a323e] text-xs text-[#eef2f6] whitespace-nowrap">
+                {pendingPin
+                  ? `Select destination pin to connect from ${pendingPin.pinId}…`
+                  : 'Click any two colored pin terminals to route a 3D jumper wire.'}
+              </div>
+            )}
+
+            {/* Compact Play Mode Telemetry Strip (solid rgba, static typography, no pulsing dots) */}
+            {mode === 'play' && (
+              <div className="absolute bottom-3 left-3 z-10 px-3 py-2 rounded-md bg-[#161a20]/92 border border-[#2a323e] flex items-center gap-4 text-xs font-mono tabular-nums text-[#eef2f6]">
+                <div>
+                  <span className="text-[#8594a6] mr-1.5">Zone</span>
+                  <span>{currentZone}</span>
+                </div>
+                <div>
+                  <span className="text-[#8594a6] mr-1.5">Sonar</span>
+                  <span>{telemetry.ultrasonicCm.toFixed(0)} cm</span>
+                </div>
+                {telemetry.robotKind === 'drone' ? (
+                  <div>
+                    <span className="text-[#8594a6] mr-1.5">Alt</span>
+                    <span>{telemetry.altitudeM.toFixed(2)} m</span>
+                  </div>
+                ) : (
+                  <div>
+                    <span className="text-[#8594a6] mr-1.5">Speed</span>
+                    <span>{telemetry.speedMs.toFixed(2)} m/s</span>
+                  </div>
+                )}
+                <div>
+                  <span className="text-[#8594a6] mr-1.5">Hdg</span>
+                  <span>{telemetry.yawDeg.toFixed(0)}°</span>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {rightOpen && (
+            <RightSidebar
+              mode={mode}
+              activeTab={rightTab}
+              onTabChange={setRightTab}
+              code={code}
+              onCodeChange={setCode}
+              codeError={codeError}
+              onUploadAndRun={handleUploadAndRun}
+              telemetry={telemetry}
+              ultrasonicHistory={ultrasonicHistory}
+              serialLogs={serialLogs}
+              onClearSerial={() => setSerialLogs([])}
+              manualEnabled={manualEnabled}
+              onManualEnabledChange={handleManualEnabledChange}
+              manualRef={manualRef}
+              parts={parts}
+              wires={wires}
+              activeBoardType={activeBoardType}
+              onChangeBoard={handleChangeBoard}
+              detectedLanguage={detectedLanguage}
+              codeWarnings={codeWarnings}
+            />
+          )}
+        </div>
+
+        <CloudModal
+          open={cloudOpen}
+          onClose={() => setCloudOpen(false)}
+          currentProjectId={projectId}
+          currentName={projectName}
+          presetType={presetType}
+          code={code}
+          parts={parts}
+          wires={wires}
+          onSaved={(id, name) => {
+            setProjectId(id);
+            setProjectName(name);
+          }}
+          onLoadProject={handleLoadCloudProject}
+        />
+      </div>
+    </ErrorBoundary>
+  );
+}

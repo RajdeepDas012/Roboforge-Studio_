@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account record isolated strictly to the owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "RobotProject": {
+      "title": "RobotProject",
+      "description": "Saved 3D robot build including placed parts, jumper wires, and firmware code.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "presetType": {
+          "type": "string",
+          "enum": ["car", "drone", "custom"]
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 40000
+        },
+        "components": {
+          "type": "array",
+          "description": "Bounded list of placed 3D robotics components (max 40)."
+        },
+        "wires": {
+          "type": "array",
+          "description": "Bounded list of pin-to-pin jumper wires (max 80)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "presetType", "code", "components", "wires", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private user profile documents readable and writable solely by their owner."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "RobotProject" },
+      "description": "Saved robot builds strictly isolated to ownerId."
+    }
+  }
+}

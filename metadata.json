@@ -1,0 +1,6 @@
+{
+  "name": "RoboForge Studio",
+  "description": "Browser-based 3D robotics simulator combining procedural 3D assembly, pin-to-pin circuit wiring, firmware coding, and physics arena testing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

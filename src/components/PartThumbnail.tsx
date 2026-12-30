@@ -1,0 +1,194 @@
+import type { PartType } from '../types/robotics';
+
+export function PartThumbnail({ type }: { type: PartType }) {
+  switch (type) {
+    case 'esp32':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="10" y="5" width="20" height="30" rx="2" fill="#173b2f" stroke="#2d7a60" strokeWidth="1.2" />
+          <rect x="13" y="10" width="14" height="12" rx="1" fill="#b8c1cc" />
+          <rect x="14" y="6" width="12" height="3" fill="#0f172a" />
+          <rect x="16" y="31" width="8" height="4" fill="#94a3b8" />
+          <line x1="8" y1="10" x2="10" y2="10" stroke="#d4af37" strokeWidth="1.5" />
+          <line x1="8" y1="18" x2="10" y2="18" stroke="#d4af37" strokeWidth="1.5" />
+          <line x1="8" y1="26" x2="10" y2="26" stroke="#d4af37" strokeWidth="1.5" />
+          <line x1="30" y1="10" x2="32" y2="10" stroke="#d4af37" strokeWidth="1.5" />
+          <line x1="30" y1="18" x2="32" y2="18" stroke="#d4af37" strokeWidth="1.5" />
+          <line x1="30" y1="26" x2="32" y2="26" stroke="#d4af37" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'esp32-s3':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="9" y="4" width="22" height="32" rx="2" fill="#181c22" stroke="#475569" strokeWidth="1.2" />
+          <rect x="12" y="9" width="16" height="12" rx="1" fill="#cbd5e1" />
+          <rect x="13" y="5" width="14" height="3" fill="#0f172a" />
+          <rect x="18" y="24" width="4" height="4" rx="1" fill="#38bdf8" />
+          <rect x="11" y="32" width="6" height="4" rx="1" fill="#94a3b8" />
+          <rect x="23" y="32" width="6" height="4" rx="1" fill="#94a3b8" />
+        </svg>
+      );
+    case 'esp32-c3':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="13" y="9" width="14" height="22" rx="2" fill="#1e242c" stroke="#475569" strokeWidth="1.2" />
+          <rect x="16" y="13" width="8" height="8" rx="1" fill="#cbd5e1" />
+          <rect x="17" y="10" width="6" height="2" fill="#e87d2a" />
+          <rect x="16" y="27" width="8" height="4" rx="1" fill="#94a3b8" />
+        </svg>
+      );
+    case 'esp8266':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="8" y="5" width="24" height="30" rx="2" fill="#1f2937" stroke="#64748b" strokeWidth="1.2" />
+          <rect x="12" y="10" width="16" height="11" rx="1" fill="#b8c1cc" />
+          <polyline points="12,8 15,6 18,8 21,6 24,8 27,6" fill="none" stroke="#d4af37" strokeWidth="1.2" />
+          <rect x="15" y="31" width="10" height="4" fill="#94a3b8" />
+        </svg>
+      );
+    case 'arduino-uno':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="7" y="6" width="26" height="28" rx="2" fill="#134e6f" stroke="#2285b5" strokeWidth="1.2" />
+          <rect x="9" y="3" width="8" height="8" fill="#cbd5e1" />
+          <rect x="23" y="4" width="7" height="7" fill="#1e293b" />
+          <rect x="19" y="16" width="7" height="14" rx="1" fill="#111827" />
+          <line x1="8" y1="15" x2="8" y2="31" stroke="#0f172a" strokeWidth="2.5" />
+          <line x1="32" y1="15" x2="32" y2="31" stroke="#0f172a" strokeWidth="2.5" />
+        </svg>
+      );
+    case 'arduino-nano':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="12" y="5" width="16" height="30" rx="2" fill="#0f5a80" stroke="#38bdf8" strokeWidth="1.1" />
+          <rect x="16" y="16" width="8" height="8" fill="#111827" transform="rotate(45 20 20)" />
+          <rect x="15" y="30" width="10" height="5" fill="#cbd5e1" />
+          <line x1="13" y1="8" x2="13" y2="28" stroke="#d4af37" strokeWidth="1.8" strokeDasharray="2 2" />
+          <line x1="27" y1="8" x2="27" y2="28" stroke="#d4af37" strokeWidth="1.8" strokeDasharray="2 2" />
+        </svg>
+      );
+    case 'arduino-mega':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="8" y="3" width="24" height="34" rx="2" fill="#0f4f73" stroke="#2285b5" strokeWidth="1.2" />
+          <rect x="10" y="2" width="7" height="6" fill="#cbd5e1" />
+          <rect x="23" y="2" width="6" height="6" fill="#1e293b" />
+          <rect x="15" y="15" width="10" height="10" rx="1" fill="#111827" />
+          <rect x="11" y="32" width="18" height="3" fill="#0f172a" />
+        </svg>
+      );
+    case 'stm32-bluepill':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="12" y="4" width="16" height="32" rx="2" fill="#1d4ed8" stroke="#60a5fa" strokeWidth="1.2" />
+          <rect x="16" y="15" width="8" height="8" fill="#111827" transform="rotate(45 20 19)" />
+          <rect x="15" y="26" width="10" height="3" fill="#eab308" />
+          <rect x="16" y="31" width="8" height="4" fill="#cbd5e1" />
+          <line x1="15" y1="6" x2="25" y2="6" stroke="#d4af37" strokeWidth="2" />
+        </svg>
+      );
+    case 'rpi-pico':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="12" y="4" width="16" height="32" rx="2" fill="#15803d" stroke="#4ade80" strokeWidth="1.2" />
+          <rect x="15" y="15" width="10" height="10" rx="1" fill="#111827" />
+          <circle cx="20" cy="11" r="2" fill="#f8fafc" />
+          <rect x="16" y="31" width="8" height="4" fill="#cbd5e1" />
+          <line x1="12" y1="8" x2="12" y2="29" stroke="#d4af37" strokeWidth="2" strokeDasharray="2 2" />
+          <line x1="28" y1="8" x2="28" y2="29" stroke="#d4af37" strokeWidth="2" strokeDasharray="2 2" />
+        </svg>
+      );
+    case 'l298n':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="7" y="7" width="26" height="26" rx="2" fill="#7f1d1d" stroke="#b91c1c" strokeWidth="1.2" />
+          <rect x="13" y="10" width="14" height="11" fill="#1e242c" />
+          <line x1="16" y1="10" x2="16" y2="21" stroke="#475569" strokeWidth="1" />
+          <line x1="20" y1="10" x2="20" y2="21" stroke="#475569" strokeWidth="1" />
+          <line x1="24" y1="10" x2="24" y2="21" stroke="#475569" strokeWidth="1" />
+          <rect x="10" y="25" width="20" height="5" rx="1" fill="#2563eb" />
+        </svg>
+      );
+    case 'lipo-battery':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="9" y="11" width="22" height="22" rx="2" fill="#1e293b" stroke="#475569" strokeWidth="1.2" />
+          <rect x="9" y="11" width="22" height="5" rx="1" fill="#e87d2a" />
+          <rect x="15" y="5" width="10" height="6" rx="1" fill="#f59e0b" />
+          <line x1="14" y1="24" x2="26" y2="24" stroke="#94a3b8" strokeWidth="1.6" />
+          <line x1="14" y1="28" x2="22" y2="28" stroke="#64748b" strokeWidth="1.4" />
+        </svg>
+      );
+    case 'bo-motor-wheel':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <circle cx="17" cy="20" r="12" fill="#1a1e24" stroke="#334155" strokeWidth="1.5" />
+          <circle cx="17" cy="20" r="7" fill="#eab308" />
+          <circle cx="17" cy="20" r="2.2" fill="#1e293b" />
+          <rect x="26" y="13" width="8" height="14" rx="1.5" fill="#eab308" stroke="#a16207" strokeWidth="1" />
+        </svg>
+      );
+    case 'sg90-servo':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="11" y="16" width="18" height="15" rx="2" fill="#2563eb" />
+          <rect x="7" y="19" width="26" height="3.5" rx="1" fill="#3b82f6" />
+          <circle cx="18" cy="14" r="4" fill="#1d4ed8" />
+          <rect x="12" y="11" width="20" height="3.5" rx="1.5" fill="#f1f5f9" />
+          <circle cx="18" cy="12.8" r="1.2" fill="#c89d46" />
+        </svg>
+      );
+    case 'brushless-rotor':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <ellipse cx="20" cy="20" rx="16" ry="4" fill="#334155" transform="rotate(-18 20 20)" />
+          <ellipse cx="20" cy="20" rx="16" ry="4" fill="#1f2937" transform="rotate(72 20 20)" />
+          <circle cx="20" cy="20" r="6" fill="#1e242c" stroke="#e87d2a" strokeWidth="1.6" />
+          <circle cx="20" cy="20" r="2.2" fill="#cbd5e1" />
+        </svg>
+      );
+    case 'hc-sr04':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="4" y="11" width="32" height="18" rx="2" fill="#1d4ed8" stroke="#60a5fa" strokeWidth="1" />
+          <circle cx="12" cy="20" r="6" fill="#cbd5e1" />
+          <circle cx="12" cy="20" r="4" fill="#111827" />
+          <circle cx="28" cy="20" r="6" fill="#cbd5e1" />
+          <circle cx="28" cy="20" r="4" fill="#111827" />
+          <rect x="17" y="13" width="6" height="3" fill="#e2e8f0" />
+        </svg>
+      );
+    case 'camera-module':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="9" y="9" width="22" height="22" rx="2" fill="#1f2937" stroke="#475569" strokeWidth="1.2" />
+          <circle cx="20" cy="20" r="7" fill="#0f172a" stroke="#64748b" strokeWidth="1.5" />
+          <circle cx="20" cy="20" r="3.6" fill="#2563eb" />
+          <circle cx="18.6" cy="18.6" r="1" fill="#bfdbfe" />
+        </svg>
+      );
+    case '4wd-chassis':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="9" y="7" width="22" height="26" rx="4" fill="#252d38" stroke="#e87d2a" strokeWidth="1.4" />
+          <polygon points="20,10 24,16 16,16" fill="#e87d2a" />
+          <rect x="5" y="10" width="4" height="7" rx="1" fill="#111827" />
+          <rect x="31" y="10" width="4" height="7" rx="1" fill="#111827" />
+          <rect x="5" y="23" width="4" height="7" rx="1" fill="#111827" />
+          <rect x="31" y="23" width="4" height="7" rx="1" fill="#111827" />
+        </svg>
+      );
+    case 'quad-chassis':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <line x1="8" y1="8" x2="32" y2="32" stroke="#334155" strokeWidth="3.5" strokeLinecap="round" />
+          <line x1="32" y1="8" x2="8" y2="32" stroke="#334155" strokeWidth="3.5" strokeLinecap="round" />
+          <rect x="14" y="14" width="12" height="12" rx="3" fill="#1f2937" stroke="#e87d2a" strokeWidth="1.3" />
+          <circle cx="8" cy="8" r="3" fill="#e87d2a" />
+          <circle cx="32" cy="8" r="3" fill="#e87d2a" />
+          <circle cx="8" cy="32" r="3" fill="#475569" />
+          <circle cx="32" cy="32" r="3" fill="#475569" />
+        </svg>
+      );
+  }
+}

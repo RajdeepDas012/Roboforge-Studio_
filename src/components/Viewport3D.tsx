@@ -1,0 +1,1420 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildArena, type ArenaData } from '../sim/arena';
+import { getPartDef, isMcuType } from '../sim/catalog';
+import { compileRobotCode, type CompiledRobotProgram } from '../sim/codeRuntime';
+import { createPartMesh, type BuiltPartMesh } from '../sim/partFactory';
+import { createProceduralTextures, type ProceduralTextureSet } from '../sim/textures';
+import type {
+  AppMode,
+  BuildTool,
+  CameraPreset,
+  ManualInputState,
+  PartType,
+  PlacedPart,
+  TelemetrySnapshot,
+  WireConnection,
+} from '../types/robotics';
+
+export interface Viewport3DProps {
+  mode: AppMode;
+  buildTool: BuildTool;
+  cameraPreset: CameraPreset;
+  parts: PlacedPart[];
+  wires: WireConnection[];
+  selectedPartId: string | null;
+  pendingPin: { partId: string; pinId: string } | null;
+  code: string;
+  runNonce: number;
+  resetNonce: number;
+  snapEnabled: boolean;
+  frameNonce: number;
+  manualRef: React.MutableRefObject<ManualInputState>;
+  onSelectPart: (id: string | null) => void;
+  onMovePart: (id: string, pos: [number, number, number]) => void;
+  onDropNewPart: (type: PartType, pos: [number, number, number]) => void;
+  onPinClick: (partId: string, pinId: string) => void;
+  onTelemetry: (snap: TelemetrySnapshot) => void;
+  onSerial: (level: 'info' | 'warn' | 'error', msg: string, simTime: number) => void;
+  onCodeError: (err: string | null) => void;
+  onCodeMeta?: (lang: 'arduino-cpp' | 'hybrid-js', warnings: string[]) => void;
+}
+
+// Pre-allocated module-level scratch math helpers (zero GC inside animation loop)
+const _vecA = new THREE.Vector3();
+const _vecC = new THREE.Vector3();
+const _rayOrigin = new THREE.Vector3();
+const _rayDir = new THREE.Vector3();
+const _camGoal = new THREE.Vector3();
+const _targetGoal = new THREE.Vector3();
+const _fpvPos = new THREE.Vector3();
+const _fpvLook = new THREE.Vector3();
+const _fpvFwd = new THREE.Vector3();
+const _fpvUp = new THREE.Vector3();
+const _pointer = new THREE.Vector2();
+const _dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _up = new THREE.Vector3(0, 1, 0);
+
+interface SimPhysicsState {
+  robotKind: 'car' | 'drone';
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  yawRate: number;
+  pitchRate: number;
+  rollRate: number;
+  motorLeft: number;
+  motorRight: number;
+  servoAngle: number;
+  throttles: [number, number, number, number];
+  ultrasonicCm: number;
+  speedMs: number;
+  simTime: number;
+  colliding: boolean;
+  wheelAngleL: number;
+  wheelAngleR: number;
+  propAngle: number;
+}
+
+function createInitialSimState(parts: PlacedPart[]): SimPhysicsState {
+  const isDrone = parts.some((p) => p.type === 'quad-chassis' || p.type === 'brushless-rotor');
+  return {
+    robotKind: isDrone ? 'drone' : 'car',
+    x: 0,
+    y: isDrone ? 0.14 : 0.02,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    roll: 0,
+    yawRate: 0,
+    pitchRate: 0,
+    rollRate: 0,
+    motorLeft: 0,
+    motorRight: 0,
+    servoAngle: 90,
+    throttles: [0, 0, 0, 0],
+    ultrasonicCm: 400,
+    speedMs: 0,
+    simTime: 0,
+    colliding: false,
+    wheelAngleL: 0,
+    wheelAngleR: 0,
+    propAngle: 0,
+  };
+}
+
+export function Viewport3D(props: Viewport3DProps) {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const [contextLost, setContextLost] = useState(false);
+
+  // Store latest props in refs so the stable WebGL lifecycle never tears down
+  const propsRef = useRef(props);
+  propsRef.current = props;
+
+  // Imperative scene API exposed via ref for reactive prop sync effects
+  const engineRef = useRef<{
+    rebuildAssembly: () => void;
+    rebuildWires: () => void;
+    applyMode: (mode: AppMode) => void;
+    resetSimulation: () => void;
+    recompileCode: () => void;
+    frameRobot: () => void;
+    dropScreenToWorld: (clientX: number, clientY: number) => [number, number, number] | null;
+    requestRender: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    // Detect software WebGL from renderer string (never user agent)
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    const initW = Math.max(1, container.clientWidth || 800);
+    const initH = Math.max(1, container.clientHeight || 600);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setSize(initW, initH);
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    container.appendChild(renderer.domElement);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const onContextRestored = () => setContextLost(false);
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
+    const scene = new THREE.Scene();
+    const buildBg = new THREE.Color('#181d25');
+    const playBg = new THREE.Color('#c7d9ea');
+    scene.background = buildBg.clone();
+    scene.fog = new THREE.Fog(buildBg.getHex(), 18, 68);
+
+    // RoomEnvironment PBR reflections (guarded for constrained WebGL contexts)
+    let envTex: THREE.Texture | null = null;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+      envTex = envRT.texture;
+      scene.environment = envTex;
+      pmrem.dispose();
+    } catch (envErr) {
+      console.warn('RoomEnvironment skipped:', envErr);
+    }
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const textures: ProceduralTextureSet = createProceduralTextures(maxAniso);
+
+    // Balanced ambient + hemisphere + directional key/rim lighting
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
+    scene.add(ambientLight);
+
+    const hemiLight = new THREE.HemisphereLight(0xcde2fa, 0x3b4252, 0.9);
+    hemiLight.position.set(0, 40, 0);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.85);
+    keyLight.position.set(18, 28, 20);
+    keyLight.castShadow = !isSoftwareGl;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 90;
+    keyLight.shadow.camera.left = -26;
+    keyLight.shadow.camera.right = 26;
+    keyLight.shadow.camera.top = 26;
+    keyLight.shadow.camera.bottom = -26;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.025;
+    scene.add(keyLight);
+    scene.add(keyLight.target);
+
+    const rimLight = new THREE.DirectionalLight(0x9fc5f5, 0.55);
+    rimLight.position.set(-14, 12, -16);
+    scene.add(rimLight);
+
+    // Camera & OrbitControls
+    const camera = new THREE.PerspectiveCamera(46, initW / initH, 0.08, 260);
+    camera.position.set(2.9, 2.35, 3.45);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.07;
+    controls.maxPolarAngle = Math.PI / 2 - 0.04;
+    controls.minDistance = 1.4;
+    controls.maxDistance = 78;
+    controls.target.set(0, 0.36, 0);
+    controls.update();
+
+    let userControllingCamera = false;
+    let lastCameraPreset: CameraPreset = propsRef.current.cameraPreset;
+    controls.addEventListener('start', () => {
+      userControllingCamera = true;
+    });
+    controls.addEventListener('end', () => {
+      userControllingCamera = false;
+    });
+
+    // Build Mode Dark Grid Floor & Workbench Build Plate
+    const buildGroup = new THREE.Group();
+    const studioPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(140, 140),
+      new THREE.MeshStandardMaterial({ color: 0x1e242e, roughness: 0.9, metalness: 0.08 })
+    );
+    studioPlane.rotation.x = -Math.PI / 2;
+    studioPlane.receiveShadow = true;
+    buildGroup.add(studioPlane);
+
+    const gridHelper = new THREE.GridHelper(32, 64, 0x4b5b70, 0x2c3645);
+    gridHelper.position.y = 0.005;
+    buildGroup.add(gridHelper);
+
+    const workbenchMat = new THREE.MeshStandardMaterial({
+      color: 0x28313f,
+      roughness: 0.62,
+      metalness: 0.24,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const workbenchDisc = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.22, 0.024, 48), workbenchMat);
+    workbenchDisc.position.y = 0.012;
+    workbenchDisc.receiveShadow = true;
+    buildGroup.add(workbenchDisc);
+
+    // Subtle build-plate perimeter ring
+    const plateRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.1, 2.15, 48),
+      new THREE.MeshBasicMaterial({ color: 0x4b5b70, side: THREE.DoubleSide })
+    );
+    plateRing.rotation.x = -Math.PI / 2;
+    plateRing.position.y = 0.026;
+    buildGroup.add(plateRing);
+
+    // Forward arrow marker on build plate
+    const arrowMesh = new THREE.Mesh(
+      new THREE.ConeGeometry(0.14, 0.28, 3),
+      new THREE.MeshStandardMaterial({ color: 0xe87d2a, roughness: 0.45 })
+    );
+    arrowMesh.rotation.x = -Math.PI / 2;
+    arrowMesh.position.set(0, 0.045, -1.78);
+    buildGroup.add(arrowMesh);
+    scene.add(buildGroup);
+
+    // Play Mode Open-World Proving Ground Arena
+    const arena: ArenaData = buildArena(textures);
+    arena.group.visible = false;
+    scene.add(arena.group);
+
+    // Robot Root Group (shared cleanly between Build & Play Mode!)
+    const robotRoot = new THREE.Group();
+    robotRoot.name = 'robot_assembly';
+    scene.add(robotRoot);
+
+    const partsContainer = new THREE.Group();
+    robotRoot.add(partsContainer);
+
+    const wiresContainer = new THREE.Group();
+    robotRoot.add(wiresContainer);
+
+    // Soft radial contact shadow under robot
+    const contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.8, 2.8),
+      new THREE.MeshBasicMaterial({
+        map: textures.contactShadowMap,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.55,
+      })
+    );
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = 0.022;
+    scene.add(contactShadow);
+
+    // Selection bounding ring
+    const selectRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.28, 0.34, 32),
+      new THREE.MeshBasicMaterial({ color: 0xe87d2a, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+    );
+    selectRing.rotation.x = -Math.PI / 2;
+    selectRing.visible = false;
+    partsContainer.add(selectRing);
+
+    // Live Ultrasonic Raycast Beam Visual (Play Mode)
+    const sensorBeamGroup = new THREE.Group();
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0x3b82f6,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    const beamCylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.14, 1, 12, 1, true), beamMat);
+    beamCylinder.rotation.x = Math.PI / 2;
+    beamCylinder.position.z = -0.5;
+    sensorBeamGroup.add(beamCylinder);
+    const beamHitRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.07, 0.13, 20),
+      new THREE.MeshBasicMaterial({ color: 0xe87d2a, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+    );
+    sensorBeamGroup.visible = false;
+    scene.add(sensorBeamGroup, beamHitRing);
+    beamHitRing.visible = false;
+
+    // Registries for live animated sub-parts and raycast picking
+    const partMeshes = new Map<string, BuiltPartMesh>();
+    const partRootObjects: THREE.Object3D[] = [];
+    const pinHitObjects: THREE.Mesh[] = [];
+    const pinHitMeta = new WeakMap<THREE.Object3D, { partId: string; pinId: string }>();
+    const partHitMeta = new WeakMap<THREE.Object3D, string>();
+
+    const pinGeo = new THREE.SphereGeometry(0.044, 10, 10);
+    const pinActiveGeo = new THREE.SphereGeometry(0.058, 12, 12);
+
+    function clearGroup(g: THREE.Group, skip?: THREE.Object3D) {
+      for (let i = g.children.length - 1; i >= 0; i--) {
+        const ch = g.children[i];
+        if (ch === skip) continue;
+        g.remove(ch);
+      }
+    }
+
+    function disposeMeshTree(root: THREE.Object3D) {
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.geometry && obj.geometry !== pinGeo && obj.geometry !== pinActiveGeo) {
+            obj.geometry.dispose();
+          }
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material?.dispose();
+        }
+      });
+    }
+
+    function rebuildWires() {
+      clearGroup(wiresContainer);
+      const { wires, parts } = propsRef.current;
+      const partMap = new Map(parts.map((p) => [p.id, p]));
+
+      for (const w of wires) {
+        const fromPart = partMap.get(w.fromPartId);
+        const toPart = partMap.get(w.toPartId);
+        if (!fromPart || !toPart) continue;
+        const fromDef = getPartDef(fromPart.type);
+        const toDef = getPartDef(toPart.type);
+        const fromPin = fromDef.pins.find((p) => p.id === w.fromPinId);
+        const toPin = toDef.pins.find((p) => p.id === w.toPinId);
+        if (!fromPin || !toPin) continue;
+
+        const pStart = new THREE.Vector3(...fromPin.localPosition)
+          .applyAxisAngle(_up, fromPart.rotationY)
+          .add(new THREE.Vector3(...fromPart.position));
+        const pEnd = new THREE.Vector3(...toPin.localPosition)
+          .applyAxisAngle(_up, toPart.rotationY)
+          .add(new THREE.Vector3(...toPart.position));
+
+        const mid = pStart.clone().lerp(pEnd, 0.5);
+        const dist = pStart.distanceTo(pEnd);
+        mid.y += Math.max(0.14, Math.min(0.42, dist * 0.34));
+
+        const c1 = pStart.clone().lerp(mid, 0.55);
+        c1.y += 0.05;
+        const c2 = pEnd.clone().lerp(mid, 0.55);
+        c2.y += 0.05;
+
+        const curve = new THREE.CatmullRomCurve3([pStart, c1, mid, c2, pEnd]);
+        const tubeGeo = new THREE.TubeGeometry(curve, 18, 0.011, 6, false);
+        const tubeMat = new THREE.MeshStandardMaterial({
+          color: w.color,
+          roughness: 0.52,
+          metalness: 0.08,
+        });
+        const wireMesh = new THREE.Mesh(tubeGeo, tubeMat);
+        wireMesh.castShadow = true;
+        wiresContainer.add(wireMesh);
+      }
+      requestRender();
+    }
+
+    function rebuildAssembly() {
+      // Clean previous meshes safely
+      partMeshes.forEach((built) => disposeMeshTree(built.group));
+      partMeshes.clear();
+      partRootObjects.length = 0;
+      pinHitObjects.length = 0;
+      clearGroup(partsContainer, selectRing);
+
+      const { parts, selectedPartId, buildTool, pendingPin, mode } = propsRef.current;
+      const showPins = mode === 'build' && buildTool === 'wire';
+
+      for (const p of parts) {
+        const built = createPartMesh(p.type, textures, isSoftwareGl);
+        built.group.position.set(p.position[0], p.position[1], p.position[2]);
+        built.group.rotation.y = p.rotationY;
+
+        built.group.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            partHitMeta.set(child, p.id);
+          }
+        });
+
+        // Pin markers (visible in Wire tool mode)
+        const def = getPartDef(p.type);
+        for (const pin of def.pins) {
+          const isPending = pendingPin?.partId === p.id && pendingPin?.pinId === pin.id;
+          const mat = new THREE.MeshStandardMaterial({
+            color: isPending ? 0xe87d2a : pin.defaultColor,
+            emissive: isPending ? 0xe87d2a : pin.defaultColor,
+            emissiveIntensity: isPending ? 1.2 : 0.45,
+            roughness: 0.25,
+          });
+          const marker = new THREE.Mesh(isPending ? pinActiveGeo : pinGeo, mat);
+          marker.position.set(pin.localPosition[0], pin.localPosition[1], pin.localPosition[2]);
+          marker.visible = showPins;
+          pinHitMeta.set(marker, { partId: p.id, pinId: pin.id });
+          built.group.add(marker);
+          built.pinMarkers.set(pin.id, marker);
+          pinHitObjects.push(marker);
+        }
+
+        partsContainer.add(built.group);
+        partMeshes.set(p.id, built);
+        partRootObjects.push(built.group);
+      }
+
+      const sel = parts.find((p) => p.id === selectedPartId);
+      if (sel && mode === 'build') {
+        const def = getPartDef(sel.type);
+        const radius = Math.max(def.size[0], def.size[2]) * 0.62;
+        selectRing.position.set(sel.position[0], Math.max(0.03, sel.position[1] - 0.01), sel.position[2]);
+        selectRing.scale.setScalar(radius / 0.31);
+        selectRing.visible = true;
+      } else {
+        selectRing.visible = false;
+      }
+
+      rebuildWires();
+      requestRender();
+    }
+
+    // Physics & Firmware State
+    let sim = createInitialSimState(propsRef.current.parts);
+    let compiled: CompiledRobotProgram = {
+      setup: () => {},
+      loop: () => {},
+      error: null,
+      warnings: [],
+      detectedLanguage: 'arduino-cpp',
+      getPinSnapshot: () => ({ pinValues: {}, lastDelayMs: 0 }),
+      consumeDelaySec: () => 0,
+    };
+    let loopErrored = false;
+    let delayRemainingSec = 0;
+    let lastTelemetryPush = 0;
+    let frameId = 0;
+    let renderBusy = false;
+    let renderDirty = false;
+    let isDisposed = false;
+    let lastFrameTime = performance.now();
+
+    function recompileCode() {
+      loopErrored = false;
+      delayRemainingSec = 0;
+      const api = {
+        setMotorSpeed: (left: number, right: number) => {
+          sim.motorLeft = Math.max(-100, Math.min(100, Number(left) || 0));
+          sim.motorRight = Math.max(-100, Math.min(100, Number(right) || 0));
+        },
+        setServoAngle: (deg: number) => {
+          sim.servoAngle = Math.max(0, Math.min(180, Number(deg) || 0));
+        },
+        setThrottle: (fl: number, fr: number, rl: number, rr: number) => {
+          sim.throttles = [
+            Math.max(0, Math.min(100, Number(fl) || 0)),
+            Math.max(0, Math.min(100, Number(fr) || 0)),
+            Math.max(0, Math.min(100, Number(rl) || 0)),
+            Math.max(0, Math.min(100, Number(rr) || 0)),
+          ];
+        },
+        readUltrasonic: () => sim.ultrasonicCm,
+        readAltitude: () => Math.max(0, sim.y - arena.sampleGroundHeight(sim.x, sim.z)),
+        readPitch: () => THREE.MathUtils.radToDeg(sim.pitch),
+        readRoll: () => THREE.MathUtils.radToDeg(sim.roll),
+        readYaw: () => THREE.MathUtils.radToDeg(sim.yaw),
+        readSpeed: () => sim.speedMs,
+        readTime: () => sim.simTime,
+        print: (...args: unknown[]) => {
+          propsRef.current.onSerial(
+            'info',
+            args.map((a) => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '),
+            sim.simTime
+          );
+        },
+      };
+      const mcuPartId = propsRef.current.parts.find((p) => isMcuType(p.type))?.id ?? null;
+      compiled = compileRobotCode(propsRef.current.code, api, {
+        wires: propsRef.current.wires,
+        mcuPartId,
+        robotKind: sim.robotKind,
+      });
+      propsRef.current.onCodeError(compiled.error);
+      propsRef.current.onCodeMeta?.(compiled.detectedLanguage, compiled.warnings);
+      if (!compiled.error && propsRef.current.mode === 'play') {
+        try {
+          compiled.setup();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          propsRef.current.onCodeError(msg);
+          propsRef.current.onSerial('error', `setup() error: ${msg}`, sim.simTime);
+        }
+      }
+    }
+
+    function updateUltrasonicRaycast() {
+      const { parts } = propsRef.current;
+      const sonarPart = parts.find((p) => p.type === 'hc-sr04');
+
+      if (sonarPart) {
+        _rayOrigin.set(sonarPart.position[0], sonarPart.position[1] + 0.1, sonarPart.position[2] - 0.12);
+      } else {
+        _rayOrigin.set(0, 0.52, -0.85);
+      }
+      robotRoot.localToWorld(_rayOrigin);
+
+      // Rotate forward (-Z) by robot orientation + servo pan if car has servo
+      const panOffset =
+        sim.robotKind === 'car' && parts.some((p) => p.type === 'sg90-servo')
+          ? THREE.MathUtils.degToRad((sim.servoAngle - 90) * 0.55)
+          : 0;
+      _rayDir.set(-Math.sin(panOffset), 0, -Math.cos(panOffset));
+      _rayDir.applyQuaternion(robotRoot.quaternion).normalize();
+
+      raycaster.set(_rayOrigin, _rayDir);
+      raycaster.near = 0.05;
+      raycaster.far = 4.0;
+      const hits = raycaster.intersectObjects(arena.raycastTargets, false);
+
+      let distM = 4.0;
+      if (hits.length > 0) {
+        distM = hits[0].distance;
+        beamHitRing.position.copy(hits[0].point).addScaledVector(_rayDir, -0.02);
+        beamHitRing.lookAt(_rayOrigin);
+        beamHitRing.visible = true;
+      } else {
+        beamHitRing.visible = false;
+      }
+
+      sim.ultrasonicCm = Math.max(2, Math.min(400, distM * 100));
+
+      sensorBeamGroup.visible = true;
+      sensorBeamGroup.position.copy(_rayOrigin);
+      _vecC.copy(_rayOrigin).add(_rayDir);
+      sensorBeamGroup.lookAt(_vecC);
+      sensorBeamGroup.scale.set(1, 1, distM);
+    }
+
+    function stepPhysics(dt: number) {
+      sim.simTime += dt;
+      sim.colliding = false;
+
+      // Cast real 3D ultrasonic ray BEFORE running user firmware loop
+      updateUltrasonicRaycast();
+
+      const manual = propsRef.current.manualRef.current;
+      if (manual.overrideEnabled) {
+        if (sim.robotKind === 'car') {
+          const base = manual.forward !== 0 || manual.turn !== 0
+            ? [manual.forward * 85 + manual.turn * 65, manual.forward * 85 - manual.turn * 65]
+            : [manual.leftMotor, manual.rightMotor];
+          sim.motorLeft = THREE.MathUtils.clamp(base[0], -100, 100);
+          sim.motorRight = THREE.MathUtils.clamp(base[1], -100, 100);
+          sim.servoAngle = THREE.MathUtils.clamp(manual.servoAngle, 0, 180);
+        } else {
+          const base = manual.throttle;
+          const p = manual.pitchCmd * 10;
+          const r = manual.rollCmd * 10;
+          const y = manual.yawCmd * 8;
+          sim.throttles = [
+            THREE.MathUtils.clamp(base - p + r + y, 0, 100),
+            THREE.MathUtils.clamp(base - p - r - y, 0, 100),
+            THREE.MathUtils.clamp(base + p + r - y, 0, 100),
+            THREE.MathUtils.clamp(base + p - r + y, 0, 100),
+          ];
+        }
+      } else if (!loopErrored) {
+        if (delayRemainingSec > 0) {
+          delayRemainingSec = Math.max(0, delayRemainingSec - dt);
+        } else {
+          try {
+            compiled.loop(dt);
+            const addedDelay = compiled.consumeDelaySec();
+            if (addedDelay > 0) delayRemainingSec += addedDelay;
+          } catch (err) {
+            loopErrored = true;
+            const msg = err instanceof Error ? err.message : String(err);
+            propsRef.current.onCodeError(msg);
+            propsRef.current.onSerial('error', `loop() error: ${msg}`, sim.simTime);
+          }
+        }
+      }
+
+      if (sim.robotKind === 'car') {
+        // Differential-drive rover kinematics with ramp pitch/roll & obstacle bounce
+        const maxSpeed = 4.6;
+        const vL = (sim.motorLeft / 100) * maxSpeed;
+        const vR = (sim.motorRight / 100) * maxSpeed;
+        const targetForwardSpeed = (vL + vR) * 0.5;
+        const targetYawRate = (vR - vL) / 1.48;
+
+        const currentFwd = Math.cos(sim.yaw) * -sim.vz + Math.sin(sim.yaw) * -sim.vx;
+        const blendedFwd = THREE.MathUtils.damp(currentFwd, targetForwardSpeed, 6.5, dt);
+        sim.yawRate = THREE.MathUtils.damp(sim.yawRate, targetYawRate, 8.0, dt);
+        sim.yaw += sim.yawRate * dt;
+
+        sim.vx = -Math.sin(sim.yaw) * blendedFwd;
+        sim.vz = -Math.cos(sim.yaw) * blendedFwd;
+
+        let nextX = sim.x + sim.vx * dt;
+        let nextZ = sim.z + sim.vz * dt;
+
+        // Radius-based collision resolution against arena obstacles & curbs
+        const radius = 0.88;
+        for (const col of arena.colliders) {
+          if (sim.y > col.maxY - 0.1) continue;
+          const closestX = Math.max(col.minX, Math.min(nextX, col.maxX));
+          const closestZ = Math.max(col.minZ, Math.min(nextZ, col.maxZ));
+          const dx = nextX - closestX;
+          const dz = nextZ - closestZ;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < radius * radius) {
+            sim.colliding = true;
+            const d = Math.sqrt(dSq) || 0.001;
+            const nx = dx / d;
+            const nz = dz / d;
+            nextX = closestX + nx * radius;
+            nextZ = closestZ + nz * radius;
+            sim.vx *= -0.25;
+            sim.vz *= -0.25;
+          }
+        }
+
+        const bound = arena.arenaHalf - 1.5;
+        sim.x = THREE.MathUtils.clamp(nextX, -bound, bound);
+        sim.z = THREE.MathUtils.clamp(nextZ, -bound, bound);
+
+        // Ground/ramp height sampling at front/rear/left/right wheel contacts
+        const sinY = Math.sin(sim.yaw);
+        const cosY = Math.cos(sim.yaw);
+        const hCenter = arena.sampleGroundHeight(sim.x, sim.z);
+        const hFront = arena.sampleGroundHeight(sim.x - sinY * 0.65, sim.z - cosY * 0.65);
+        const hBack = arena.sampleGroundHeight(sim.x + sinY * 0.65, sim.z + cosY * 0.65);
+        const hLeft = arena.sampleGroundHeight(sim.x - cosY * 0.55, sim.z + sinY * 0.55);
+        const hRight = arena.sampleGroundHeight(sim.x + cosY * 0.55, sim.z - sinY * 0.55);
+
+        const targetY = Math.max(hCenter, (hFront + hBack + hLeft + hRight) * 0.25) + 0.02;
+        sim.y = THREE.MathUtils.damp(sim.y, targetY, 16, dt);
+        sim.pitch = THREE.MathUtils.damp(sim.pitch, Math.atan2(hFront - hBack, 1.3), 12, dt);
+        sim.roll = THREE.MathUtils.damp(sim.roll, Math.atan2(hLeft - hRight, 1.1), 12, dt);
+        sim.speedMs = Math.hypot(sim.vx, sim.vz);
+
+        sim.wheelAngleL += vL * dt * 3.8;
+        sim.wheelAngleR += vR * dt * 3.8;
+      } else {
+        // Quadcopter 4-rotor thrust, torque, attitude & drag physics
+        const [fl, fr, rl, rr] = sim.throttles;
+        const totalThrottle = (fl + fr + rl + rr) * 0.25;
+        const gravity = 9.81;
+        // Hover at ~52% throttle
+        const liftAccel = (totalThrottle / 52) * gravity;
+
+        const pitchTorque = ((rl + rr) - (fl + fr)) * 0.048;
+        const rollTorque = ((fl + rl) - (fr + rr)) * 0.048;
+        const yawTorque = ((fl + rr) - (fr + rl)) * 0.028;
+
+        sim.pitchRate = THREE.MathUtils.damp(sim.pitchRate, pitchTorque - sim.pitch * 3.2, 7.5, dt);
+        sim.rollRate = THREE.MathUtils.damp(sim.rollRate, rollTorque - sim.roll * 3.2, 7.5, dt);
+        sim.yawRate = THREE.MathUtils.damp(sim.yawRate, yawTorque, 5.0, dt);
+
+        sim.pitch = THREE.MathUtils.clamp(sim.pitch + sim.pitchRate * dt, -0.42, 0.42);
+        sim.roll = THREE.MathUtils.clamp(sim.roll + sim.rollRate * dt, -0.42, 0.42);
+        sim.yaw += sim.yawRate * dt;
+
+        // Thrust vector tilted by pitch/roll
+        const sinY = Math.sin(sim.yaw);
+        const cosY = Math.cos(sim.yaw);
+        const thrustFwd = -Math.sin(sim.pitch) * liftAccel;
+        const thrustRight = Math.sin(sim.roll) * liftAccel;
+
+        const ax = thrustFwd * sinY + thrustRight * cosY - sim.vx * 1.15;
+        const az = thrustFwd * cosY - thrustRight * sinY - sim.vz * 1.15;
+        const ay = liftAccel * Math.cos(sim.pitch) * Math.cos(sim.roll) - gravity - sim.vy * 1.35;
+
+        sim.vx += ax * dt;
+        sim.vy += ay * dt;
+        sim.vz += az * dt;
+
+        const bound = arena.arenaHalf - 1.8;
+        sim.x = THREE.MathUtils.clamp(sim.x + sim.vx * dt, -bound, bound);
+        sim.y = Math.min(26.0, sim.y + sim.vy * dt);
+        sim.z = THREE.MathUtils.clamp(sim.z + sim.vz * dt, -bound, bound);
+
+        const groundY = arena.sampleGroundHeight(sim.x, sim.z) + 0.14;
+        if (sim.y <= groundY) {
+          sim.y = groundY;
+          if (sim.vy < -0.5) sim.colliding = true;
+          sim.vy = Math.max(0, sim.vy);
+          sim.vx *= 0.85;
+          sim.vz *= 0.85;
+          sim.pitch = THREE.MathUtils.damp(sim.pitch, 0, 12, dt);
+          sim.roll = THREE.MathUtils.damp(sim.roll, 0, 12, dt);
+        }
+
+        sim.speedMs = Math.hypot(sim.vx, sim.vy, sim.vz);
+        sim.propAngle += ((totalThrottle / 100) * 42 + 4) * dt;
+      }
+
+      // Movable Physics Boxes: robot push impulses, box-box transfer, wall bounce & friction
+      const boxes = arena.dynamicBoxes;
+      const robotRadius = sim.robotKind === 'car' ? 0.92 : 0.72;
+      const boxBound = arena.arenaHalf - 1.1;
+
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        // Robot -> Box collision (only when robot altitude overlaps box height)
+        if (sim.y < b.y + b.halfSize + 0.25 && sim.y + 0.65 > b.y - b.halfSize) {
+          const dx = b.x - sim.x;
+          const dz = b.z - sim.z;
+          const minDist = robotRadius + b.halfSize * 0.92;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < minDist * minDist) {
+            const dist = Math.sqrt(distSq) || 0.001;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            const overlap = minDist - dist;
+            // Push box primarily so car feels responsive and tactile
+            const boxShare = 0.85;
+            b.x += nx * overlap * boxShare;
+            b.z += nz * overlap * boxShare;
+            sim.x -= nx * overlap * (1 - boxShare);
+            sim.z -= nz * overlap * (1 - boxShare);
+
+            const relVx = sim.vx - b.vx;
+            const relVz = sim.vz - b.vz;
+            const approach = relVx * nx + relVz * nz;
+            if (approach > 0) {
+              const pushImpulse = (approach * 1.35 + 0.45) / b.mass;
+              b.vx += nx * pushImpulse;
+              b.vz += nz * pushImpulse;
+              b.yawRate += (nx * -relVz + nz * relVx) * 0.45;
+              b.tiltX += nz * Math.min(0.18, pushImpulse * 0.06);
+              b.tiltZ -= nx * Math.min(0.18, pushImpulse * 0.06);
+              sim.vx *= 0.78;
+              sim.vz *= 0.78;
+              sim.colliding = true;
+            }
+          }
+        }
+      }
+
+      // Box -> Box collision transfer
+      for (let i = 0; i < boxes.length; i++) {
+        const a = boxes[i];
+        for (let j = i + 1; j < boxes.length; j++) {
+          const b = boxes[j];
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const minDist = (a.halfSize + b.halfSize) * 1.02;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < minDist * minDist) {
+            const dist = Math.sqrt(distSq) || 0.001;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            const overlap = (minDist - dist) * 0.5;
+            a.x -= nx * overlap;
+            a.z -= nz * overlap;
+            b.x += nx * overlap;
+            b.z += nz * overlap;
+
+            const rvx = a.vx - b.vx;
+            const rvz = a.vz - b.vz;
+            const vn = rvx * nx + rvz * nz;
+            if (vn > 0) {
+              const imp = (vn * 0.85) / (a.mass + b.mass);
+              a.vx -= nx * imp * b.mass;
+              a.vz -= nz * imp * b.mass;
+              b.vx += nx * imp * a.mass;
+              b.vz += nz * imp * a.mass;
+            }
+          }
+        }
+      }
+
+      // Integrate box motion, static wall collisions, ramp height & damping
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        b.x += b.vx * dt;
+        b.z += b.vz * dt;
+        b.yaw += b.yawRate * dt;
+
+        // Static wall/building/curb bounce
+        const br = b.halfSize * 0.94;
+        for (const col of arena.colliders) {
+          if (b.y - b.halfSize > col.maxY) continue;
+          const cx = Math.max(col.minX, Math.min(b.x, col.maxX));
+          const cz = Math.max(col.minZ, Math.min(b.z, col.maxZ));
+          const dx = b.x - cx;
+          const dz = b.z - cz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < br * br) {
+            const d = Math.sqrt(dSq) || 0.001;
+            const nx = dx / d;
+            const nz = dz / d;
+            b.x = cx + nx * br;
+            b.z = cz + nz * br;
+            const vn = b.vx * nx + b.vz * nz;
+            if (vn < 0) {
+              b.vx -= 1.35 * vn * nx;
+              b.vz -= 1.35 * vn * nz;
+            }
+          }
+        }
+
+        b.x = THREE.MathUtils.clamp(b.x, -boxBound, boxBound);
+        b.z = THREE.MathUtils.clamp(b.z, -boxBound, boxBound);
+
+        // Friction & tilt recovery
+        const friction = Math.exp(-4.8 * dt);
+        b.vx *= friction;
+        b.vz *= friction;
+        b.yawRate *= Math.exp(-6.0 * dt);
+        if (Math.abs(b.vx) < 0.01) b.vx = 0;
+        if (Math.abs(b.vz) < 0.01) b.vz = 0;
+
+        b.tiltX = THREE.MathUtils.damp(b.tiltX, 0, 10, dt);
+        b.tiltZ = THREE.MathUtils.damp(b.tiltZ, 0, 10, dt);
+
+        const groundY = arena.sampleGroundHeight(b.x, b.z) + b.halfSize;
+        if (b.y > groundY) {
+          b.vy -= 14 * dt;
+          b.y += b.vy * dt;
+          if (b.y < groundY) {
+            b.y = groundY;
+            b.vy = 0;
+          }
+        } else {
+          b.y = THREE.MathUtils.damp(b.y, groundY, 18, dt);
+          b.vy = 0;
+        }
+
+        b.mesh.position.set(b.x, b.y, b.z);
+        b.mesh.rotation.set(b.tiltX, b.yaw, b.tiltZ);
+      }
+
+      // Sync robot root transform & animated sub-parts
+      robotRoot.position.set(sim.x, sim.y, sim.z);
+      robotRoot.rotation.order = 'YXZ';
+      robotRoot.rotation.set(sim.pitch, sim.yaw, sim.roll);
+
+      contactShadow.position.set(sim.x, arena.sampleGroundHeight(sim.x, sim.z) + 0.032, sim.z);
+      const heightFade = Math.max(0.18, 0.55 - (sim.y - arena.sampleGroundHeight(sim.x, sim.z)) * 0.06);
+      (contactShadow.material as THREE.MeshBasicMaterial).opacity = heightFade;
+
+      const { parts } = propsRef.current;
+      for (const p of parts) {
+        const built = partMeshes.get(p.id);
+        if (!built) continue;
+        if (built.wheelPivot) {
+          const isLeft = p.position[0] < 0;
+          built.wheelPivot.rotation.x = -(isLeft ? sim.wheelAngleL : sim.wheelAngleR);
+        }
+        if (built.propellerPivot) {
+          built.propellerPivot.rotation.y = sim.propAngle * ((p.position[0] * p.position[2] > 0) ? 1 : -1);
+        }
+        if (built.servoHornPivot) {
+          built.servoHornPivot.rotation.y = THREE.MathUtils.degToRad(sim.servoAngle - 90);
+        }
+      }
+
+      // Keep directional sun shadow frustum centered on robot for crisp open-world shadows
+      keyLight.position.set(sim.x + 18, 28, sim.z + 20);
+      keyLight.target.position.set(sim.x, 0, sim.z);
+      keyLight.target.updateMatrixWorld();
+
+      // Camera Mode Switching & Tracking (Follow / Free Orbit / First-Person Robot FPV / Top)
+      const preset = propsRef.current.cameraPreset;
+      const isFpv = preset === 'fpv';
+      if (preset !== lastCameraPreset) {
+        lastCameraPreset = preset;
+        userControllingCamera = false;
+        if (isFpv) {
+          controls.enabled = false;
+          camera.fov = 66;
+          camera.updateProjectionMatrix();
+        } else {
+          controls.enabled = true;
+          camera.up.set(0, 1, 0);
+          camera.fov = 46;
+          camera.updateProjectionMatrix();
+          if (preset === 'orbit') {
+            camera.position.set(sim.x + 7.5, Math.max(4.5, sim.y + 4.8), sim.z + 8.5);
+            controls.target.set(sim.x, sim.y + 0.45, sim.z);
+          }
+        }
+      }
+
+      // Hide ultrasonic beam & mounted camera module body while inside FPV view
+      sensorBeamGroup.visible = !isFpv;
+      for (const p of parts) {
+        if (p.type === 'camera-module') {
+          const built = partMeshes.get(p.id);
+          if (built) built.group.visible = !isFpv;
+        }
+      }
+
+      if (isFpv) {
+        const camPart = parts.find((p) => p.type === 'camera-module');
+        if (camPart) {
+          _fpvPos.set(camPart.position[0], camPart.position[1] + 0.14, camPart.position[2] - 0.18);
+        } else if (sim.robotKind === 'drone') {
+          _fpvPos.set(0, 0.54, -0.45);
+        } else {
+          _fpvPos.set(0, 0.72, -0.58);
+        }
+        robotRoot.localToWorld(_fpvPos);
+
+        const panOffset =
+          sim.robotKind === 'car' && parts.some((p) => p.type === 'sg90-servo')
+            ? THREE.MathUtils.degToRad((sim.servoAngle - 90) * 0.45)
+            : 0;
+        _fpvFwd.set(-Math.sin(panOffset), sim.robotKind === 'drone' ? -0.1 : -0.05, -Math.cos(panOffset));
+        _fpvFwd.applyQuaternion(robotRoot.quaternion).normalize();
+        _fpvUp.set(0, 1, 0).applyQuaternion(robotRoot.quaternion).normalize();
+
+        _fpvLook.copy(_fpvPos).addScaledVector(_fpvFwd, 12);
+        camera.position.copy(_fpvPos);
+        camera.up.copy(_fpvUp);
+        camera.lookAt(_fpvLook);
+      } else {
+        if (!userControllingCamera) {
+          if (preset === 'chase') {
+            const dist = sim.robotKind === 'drone' ? 6.4 : 5.6;
+            const elev = sim.robotKind === 'drone' ? 3.2 : 2.9;
+            _camGoal.set(
+              sim.x + Math.sin(sim.yaw) * dist,
+              Math.max(1.2, sim.y + elev),
+              sim.z + Math.cos(sim.yaw) * dist
+            );
+            _targetGoal.set(sim.x, sim.y + 0.48, sim.z);
+            camera.position.lerp(_camGoal, 1 - Math.exp(-3.8 * dt));
+            controls.target.lerp(_targetGoal, 1 - Math.exp(-5.4 * dt));
+          } else if (preset === 'top') {
+            _camGoal.set(sim.x, sim.y + 18.0, sim.z + 3.0);
+            _targetGoal.set(sim.x, sim.y, sim.z);
+            camera.position.lerp(_camGoal, 1 - Math.exp(-3.5 * dt));
+            controls.target.lerp(_targetGoal, 1 - Math.exp(-5.0 * dt));
+          }
+          // In 'orbit' mode, OrbitControls stays completely free so user can roam the city/warehouse!
+        }
+        controls.update();
+      }
+
+      // Throttle React telemetry updates to ~12Hz
+      const nowMs = performance.now();
+      if (nowMs - lastTelemetryPush > 85) {
+        lastTelemetryPush = nowMs;
+        propsRef.current.onTelemetry({
+          ultrasonicCm: sim.ultrasonicCm,
+          altitudeM: Math.max(0, sim.y - arena.sampleGroundHeight(sim.x, sim.z)),
+          speedMs: sim.speedMs,
+          pitchDeg: THREE.MathUtils.radToDeg(sim.pitch),
+          rollDeg: THREE.MathUtils.radToDeg(sim.roll),
+          yawDeg: ((THREE.MathUtils.radToDeg(sim.yaw) % 360) + 360) % 360,
+          motorLeft: sim.motorLeft,
+          motorRight: sim.motorRight,
+          servoAngle: sim.servoAngle,
+          throttles: [...sim.throttles] as [number, number, number, number],
+          simTime: sim.simTime,
+          x: sim.x,
+          z: sim.z,
+          robotKind: sim.robotKind,
+          colliding: sim.colliding,
+          activePins: compiled.getPinSnapshot().pinValues,
+        });
+      }
+    }
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(cb, 32);
+        return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (isDisposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 60);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    function stopLoop() {
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      frameId = 0;
+      renderBusy = false;
+      renderDirty = false;
+    }
+
+    function tickPlay() {
+      if (isDisposed || propsRef.current.mode !== 'play') return;
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastFrameTime) / 1000));
+      lastFrameTime = now;
+
+      stepPhysics(dt);
+      renderer.render(scene, camera);
+
+      if (isSoftwareGl) afterDraw(tickPlay);
+      else frameId = requestAnimationFrame(tickPlay);
+    }
+
+    function requestRender() {
+      if (isDisposed || propsRef.current.mode === 'play') return;
+      if (renderBusy) {
+        renderDirty = true;
+        return;
+      }
+      renderBusy = true;
+      frameId = requestAnimationFrame(() => {
+        frameId = 0;
+        renderDirty = false;
+        if (isDisposed) {
+          renderBusy = false;
+          return;
+        }
+        controls.update();
+        renderer.render(scene, camera);
+        const done = () => {
+          renderBusy = false;
+          if (renderDirty && propsRef.current.mode !== 'play') requestRender();
+        };
+        if (isSoftwareGl) afterDraw(done);
+        else done();
+      });
+    }
+
+    controls.addEventListener('change', () => {
+      if (propsRef.current.mode === 'build') requestRender();
+    });
+
+    function resetSimulation() {
+      sim = createInitialSimState(propsRef.current.parts);
+      delayRemainingSec = 0;
+      arena.resetDynamicBoxes();
+      robotRoot.position.set(0, sim.y, 0);
+      robotRoot.rotation.set(0, 0, 0);
+      contactShadow.position.set(0, 0.032, 0);
+      (contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.55;
+      sensorBeamGroup.visible = false;
+      beamHitRing.visible = false;
+
+      partMeshes.forEach((built) => {
+        built.group.visible = true;
+        if (built.wheelPivot) built.wheelPivot.rotation.set(0, 0, 0);
+        if (built.propellerPivot) built.propellerPivot.rotation.set(0, 0, 0);
+        if (built.servoHornPivot) built.servoHornPivot.rotation.set(0, 0, 0);
+      });
+
+      if (propsRef.current.mode === 'play') {
+        if (propsRef.current.cameraPreset !== 'fpv') {
+          camera.up.set(0, 1, 0);
+          camera.position.set(5.2, 3.8, 5.8);
+          controls.target.set(0, 0.45, 0);
+          controls.update();
+        }
+        recompileCode();
+      } else {
+        controls.enabled = true;
+        camera.up.set(0, 1, 0);
+        camera.fov = 46;
+        camera.updateProjectionMatrix();
+        requestRender();
+      }
+    }
+
+    function applyMode(nextMode: AppMode) {
+      stopLoop();
+      if (nextMode === 'play') {
+        buildGroup.visible = false;
+        arena.group.visible = true;
+        selectRing.visible = false;
+        scene.background = playBg.clone();
+        scene.fog = new THREE.Fog(playBg.getHex(), 38, 128);
+        lastCameraPreset = 'chase';
+        controls.enabled = propsRef.current.cameraPreset !== 'fpv';
+        camera.fov = propsRef.current.cameraPreset === 'fpv' ? 66 : 46;
+        camera.updateProjectionMatrix();
+        rebuildAssembly();
+        resetSimulation();
+        lastFrameTime = performance.now();
+        if (isSoftwareGl) afterDraw(tickPlay);
+        else frameId = requestAnimationFrame(tickPlay);
+      } else {
+        arena.group.visible = false;
+        buildGroup.visible = true;
+        sensorBeamGroup.visible = false;
+        beamHitRing.visible = false;
+        scene.background = buildBg.clone();
+        scene.fog = new THREE.Fog(buildBg.getHex(), 18, 68);
+        controls.enabled = true;
+        camera.up.set(0, 1, 0);
+        camera.fov = 46;
+        camera.updateProjectionMatrix();
+        keyLight.position.set(18, 28, 20);
+        keyLight.target.position.set(0, 0, 0);
+        keyLight.target.updateMatrixWorld();
+        resetSimulation();
+        camera.position.set(2.9, 2.35, 3.45);
+        controls.target.set(0, 0.36, 0);
+        controls.update();
+        rebuildAssembly();
+        renderer.render(scene, camera);
+      }
+    }
+
+    function frameRobot() {
+      camera.position.set(propsRef.current.mode === 'play' ? 5.2 : 3.2, propsRef.current.mode === 'play' ? 3.5 : 2.7, propsRef.current.mode === 'play' ? 5.8 : 3.8);
+      controls.target.set(sim.x, sim.y + 0.38, sim.z);
+      controls.update();
+      requestRender();
+    }
+
+    // Raycasting & Build-Mode Dragging
+    const raycaster = new THREE.Raycaster();
+    let draggingPartId: string | null = null;
+    let dragStartHeight = 0.4;
+    let dragOffsetX = 0;
+    let dragOffsetZ = 0;
+    let pointerDownX = 0;
+    let pointerDownY = 0;
+
+    function updatePointer(clientX: number, clientY: number) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      _pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      _pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    function dropScreenToWorld(clientX: number, clientY: number): [number, number, number] | null {
+      updatePointer(clientX, clientY);
+      raycaster.setFromCamera(_pointer, camera);
+      _dragPlane.set(_up, 0);
+      if (raycaster.ray.intersectPlane(_dragPlane, _vecA)) {
+        const snap = propsRef.current.snapEnabled ? 0.1 : 0.01;
+        return [
+          Math.round(_vecA.x / snap) * snap,
+          0.35,
+          Math.round(_vecA.z / snap) * snap,
+        ];
+      }
+      return null;
+    }
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (propsRef.current.mode !== 'build' || e.button !== 0) return;
+      pointerDownX = e.clientX;
+      pointerDownY = e.clientY;
+      updatePointer(e.clientX, e.clientY);
+      raycaster.setFromCamera(_pointer, camera);
+
+      if (propsRef.current.buildTool === 'wire') {
+        const pinHits = raycaster.intersectObjects(pinHitObjects, false);
+        if (pinHits.length > 0) {
+          const meta = pinHitMeta.get(pinHits[0].object);
+          if (meta) {
+            propsRef.current.onPinClick(meta.partId, meta.pinId);
+            return;
+          }
+        }
+        return;
+      }
+
+      const hits = raycaster.intersectObjects(partRootObjects, true);
+      if (hits.length > 0) {
+        const partId = partHitMeta.get(hits[0].object);
+        if (partId) {
+          propsRef.current.onSelectPart(partId);
+          const part = propsRef.current.parts.find((p) => p.id === partId);
+          if (part) {
+            draggingPartId = partId;
+            dragStartHeight = part.position[1];
+            _dragPlane.set(_up, -dragStartHeight);
+            if (raycaster.ray.intersectPlane(_dragPlane, _vecA)) {
+              dragOffsetX = part.position[0] - _vecA.x;
+              dragOffsetZ = part.position[2] - _vecA.z;
+            }
+            controls.enabled = false;
+          }
+        }
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!draggingPartId || propsRef.current.mode !== 'build') return;
+      updatePointer(e.clientX, e.clientY);
+      raycaster.setFromCamera(_pointer, camera);
+      _dragPlane.set(_up, -dragStartHeight);
+      if (raycaster.ray.intersectPlane(_dragPlane, _vecA)) {
+        const snap = propsRef.current.snapEnabled ? 0.1 : 0.01;
+        const nx = THREE.MathUtils.clamp(Math.round((_vecA.x + dragOffsetX) / snap) * snap, -2.5, 2.5);
+        const nz = THREE.MathUtils.clamp(Math.round((_vecA.z + dragOffsetZ) / snap) * snap, -2.5, 2.5);
+        const built = partMeshes.get(draggingPartId);
+        if (built) {
+          built.group.position.set(nx, dragStartHeight, nz);
+          selectRing.position.set(nx, Math.max(0.03, dragStartHeight - 0.01), nz);
+          requestRender();
+        }
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (draggingPartId) {
+        const built = partMeshes.get(draggingPartId);
+        if (built) {
+          propsRef.current.onMovePart(draggingPartId, [
+            Math.round(built.group.position.x * 100) / 100,
+            dragStartHeight,
+            Math.round(built.group.position.z * 100) / 100,
+          ]);
+        }
+        draggingPartId = null;
+        controls.enabled = true;
+      } else if (
+        propsRef.current.mode === 'build' &&
+        propsRef.current.buildTool === 'select' &&
+        Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY) < 4
+      ) {
+        updatePointer(e.clientX, e.clientY);
+        raycaster.setFromCamera(_pointer, camera);
+        const hits = raycaster.intersectObjects(partRootObjects, true);
+        if (hits.length === 0) propsRef.current.onSelectPart(null);
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+
+    // ResizeObserver for seamless 3-panel resizing
+    const ro = new ResizeObserver(() => {
+      if (isDisposed) return;
+      const w = container.clientWidth || 100;
+      const h = container.clientHeight || 100;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      requestRender();
+    });
+    ro.observe(container);
+
+    // Expose imperative bridge
+    engineRef.current = {
+      rebuildAssembly,
+      rebuildWires,
+      applyMode,
+      resetSimulation,
+      recompileCode,
+      frameRobot,
+      dropScreenToWorld,
+      requestRender,
+    };
+
+    // Initial scene setup (render frame 1 immediately so viewport is never blank on load)
+    rebuildAssembly();
+    recompileCode();
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch (compileErr) {
+        console.warn('Initial shader precompile warning:', compileErr);
+      }
+    }
+    controls.update();
+    renderer.render(scene, camera);
+
+    return () => {
+      isDisposed = true;
+      stopLoop();
+      ro.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      controls.dispose();
+      partMeshes.forEach((b) => disposeMeshTree(b.group));
+      disposeMeshTree(wiresContainer);
+      pinGeo.dispose();
+      pinActiveGeo.dispose();
+      textures.dispose();
+      envTex?.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, []);
+
+  // Reactive syncs
+  useEffect(() => {
+    engineRef.current?.rebuildAssembly();
+  }, [props.parts, props.wires, props.selectedPartId, props.buildTool, props.pendingPin]);
+
+  useEffect(() => {
+    engineRef.current?.applyMode(props.mode);
+  }, [props.mode]);
+
+  useEffect(() => {
+    if (props.runNonce > 0) engineRef.current?.recompileCode();
+  }, [props.runNonce]);
+
+  useEffect(() => {
+    if (props.resetNonce > 0) engineRef.current?.resetSimulation();
+  }, [props.resetNonce]);
+
+  useEffect(() => {
+    if (props.frameNonce > 0) engineRef.current?.frameRobot();
+  }, [props.frameNonce]);
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (props.mode !== 'build') return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    if (props.mode !== 'build') return;
+    e.preventDefault();
+    const rawType = e.dataTransfer.getData('application/roboforge-part') as PartType;
+    if (!rawType) return;
+    const worldPos = engineRef.current?.dropScreenToWorld(e.clientX, e.clientY) ?? [0, 0.44, 0];
+    props.onDropNewPart(rawType, worldPos);
+  };
+
+  return (
+    <div
+      className="relative w-full h-full min-h-[240px] overflow-hidden bg-[#181d25]"
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
+    >
+      <div ref={mountRef} className="w-full h-full" />
+      {contextLost && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#161a20]/90 text-sm text-[#eef2f6]">
+          WebGL context paused. Restoring 3D viewport…
+        </div>
+      )}
+    </div>
+  );
+}
