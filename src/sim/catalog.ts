@@ -487,26 +487,20 @@ void loop() {
 }
 `;
 
-export const BLANK_PRESET_CODE = `// Custom Arduino C++ Sketch
-#define TRIG_PIN 12
-#define ECHO_PIN 14
+export const BLANK_PRESET_CODE = `// Blank Workbench — Circuit, IoT & Embedded Starter Sketch
+#define LED_PIN 13
 
 void setup() {
   Serial.begin(115200);
-  pinMode(TRIG_PIN, OUTPUT);
-  pinMode(ECHO_PIN, INPUT);
-  Serial.println("Workbench ready.");
+  pinMode(LED_PIN, OUTPUT);
+  Serial.println("Circuit workbench ready.");
 }
 
 void loop() {
-  long dist = pulseIn(ECHO_PIN, HIGH) * 0.0343 / 2;
-  if (dist < 120) {
-    analogWrite(5, 0);
-    analogWrite(6, 180);
-  } else {
-    analogWrite(5, 190);
-    analogWrite(6, 190);
-  }
+  digitalWrite(LED_PIN, HIGH);
+  delay(500);
+  digitalWrite(LED_PIN, LOW);
+  delay(500);
 }
 `;
 
@@ -964,12 +958,9 @@ export function getPresetData(key: PresetKey): RobotPresetData {
   }
 
   return {
-    name: 'Untitled Robotics Build',
+    name: 'Blank Workbench (Circuit & IoT)',
     presetType: 'custom',
-    components: [
-      { id: 'chassis_1', type: '4wd-chassis', label: '4WD Frame', position: [0, 0.22, 0], rotationY: 0 },
-      { id: 'mcu_1', type: 'arduino-uno', label: 'Arduino Uno', position: [0, 0.44, -0.1], rotationY: 0 },
-    ],
+    components: [],
     wires: [],
     code: BLANK_PRESET_CODE,
   };

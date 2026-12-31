@@ -8,15 +8,19 @@ import { getPartDef, isMcuType } from '../sim/catalog';
 import { compileRobotCode, type CompiledRobotProgram } from '../sim/codeRuntime';
 import { createPartMesh, type BuiltPartMesh } from '../sim/partFactory';
 import { buildCustomPcbMesh, getCustomPcbWiringPins } from '../sim/pcb3d';
+import { analyzeRobotAssembly, type RobotPhysicsProfile } from '../sim/physics';
 import { createProceduralTextures, type ProceduralTextureSet } from '../sim/textures';
 import type { CustomPcbDesign } from '../types/pcb';
 import type {
   AppMode,
+  ArenaObstacle,
+  ArenaObstacleKind,
   BuildTool,
   CameraPreset,
   ManualInputState,
   PartType,
   PlacedPart,
+  StabilityState,
   TelemetrySnapshot,
   WireConnection,
 } from '../types/robotics';
@@ -49,6 +53,10 @@ export interface Viewport3DProps {
   boardCodes?: Record<string, string>;
   activeMcuId?: string | null;
   uploadBoardNonce?: { boardId: string; nonce: number } | null;
+  customObstacles?: ArenaObstacle[];
+  spawnTool?: ArenaObstacleKind | null;
+  spawnRotation?: number;
+  onSpawnObstacle?: (kind: ArenaObstacleKind, pos: [number, number, number], rotY: number) => void;
 }
 
 // Pre-allocated module-level scratch math helpers (zero GC inside animation loop)
@@ -144,6 +152,8 @@ export function Viewport3D(props: Viewport3DProps) {
     requestRender: () => void;
     setAudio: (enabled: boolean, volume: number) => void;
     unlockAudio: () => void;
+    syncObstacles: (obstacles: ArenaObstacle[]) => void;
+    updateSpawnGhost: (kind: ArenaObstacleKind | null, rotY: number) => void;
   } | null>(null);
 
   useEffect(() => {
@@ -353,6 +363,64 @@ export function Viewport3D(props: Viewport3DProps) {
     selectRing.visible = false;
     partsContainer.add(selectRing);
 
+    // Subtle Build-Mode Center-of-Mass plumb sphere & support polygon outline
+    const comOverlayGroup = new THREE.Group();
+    const comSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.068, 14, 14),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.9, depthTest: false })
+    );
+    comSphere.renderOrder = 999;
+    const comDropLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.4, 0)]),
+      new THREE.LineBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.72, depthTest: false })
+    );
+    comDropLine.renderOrder = 998;
+    const hullLine = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.04, 0)]),
+      new THREE.LineBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.65 })
+    );
+    comOverlayGroup.add(comSphere, comDropLine, hullLine);
+    buildGroup.add(comOverlayGroup);
+
+    // Live translucent obstacle placement ghost preview
+    const ghostGroup = new THREE.Group();
+    ghostGroup.visible = false;
+    const ghostMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.42,
+      wireframe: false,
+      depthWrite: false,
+    });
+    const ghostCone = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.24, 0.76, 12), ghostMat);
+    ghostCone.position.y = 0.38;
+    const ghostWall = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.35, 0.68), ghostMat);
+    ghostWall.position.y = 0.675;
+    const ghostRamp = (() => {
+      const s = new THREE.Shape();
+      s.moveTo(-2.1, 0);
+      s.lineTo(2.1, 0);
+      s.lineTo(2.1, 1.05);
+      s.closePath();
+      const g = new THREE.ExtrudeGeometry(s, { depth: 3.3, bevelEnabled: false });
+      g.translate(0, 0, -1.65);
+      g.rotateY(Math.PI / 2);
+      return new THREE.Mesh(g, ghostMat);
+    })();
+    ghostGroup.add(ghostCone, ghostWall, ghostRamp);
+    scene.add(ghostGroup);
+
+    function setGhostShape(kind: ArenaObstacleKind | null, rotY: number) {
+      if (!kind) {
+        ghostGroup.visible = false;
+        return;
+      }
+      ghostCone.visible = kind === 'cone';
+      ghostWall.visible = kind === 'wall';
+      ghostRamp.visible = kind === 'ramp';
+      ghostGroup.rotation.y = rotY;
+    }
+
     // Live Ultrasonic Raycast Beam Visual (Play Mode)
     const sensorBeamGroup = new THREE.Group();
     const beamMat = new THREE.MeshBasicMaterial({
@@ -522,12 +590,48 @@ export function Viewport3D(props: Viewport3DProps) {
         selectRing.visible = false;
       }
 
+      // Refresh Build-Mode Center-of-Mass & support polygon visualization
+      const analyzed = analyzeRobotAssembly(parts);
+      physicsProfile = analyzed;
+      if (mode === 'build' && parts.length > 0 && !analyzed.isBenchCircuit) {
+        comOverlayGroup.visible = true;
+        const ok = analyzed.isStaticallyBalanced;
+        const tintColor = analyzed.initialStability === 'tipped' || analyzed.initialStability === 'grounded'
+          ? 0xef4444
+          : ok
+          ? 0x22c55e
+          : 0xf59e0b;
+        (comSphere.material as THREE.MeshBasicMaterial).color.setHex(tintColor);
+        (comDropLine.material as THREE.LineBasicMaterial).color.setHex(tintColor);
+        (hullLine.material as THREE.LineBasicMaterial).color.setHex(tintColor);
+        comSphere.position.set(analyzed.comX, 0.045, analyzed.comZ);
+        const linePos = new Float32Array([
+          analyzed.comX, 0.04, analyzed.comZ,
+          analyzed.comX, analyzed.comY, analyzed.comZ,
+        ]);
+        comDropLine.geometry.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
+        if (analyzed.hull.length >= 2) {
+          hullLine.visible = true;
+          const pts = analyzed.hull.map(([hx, hz]) => new THREE.Vector3(hx, 0.04, hz));
+          hullLine.geometry.dispose();
+          hullLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+        } else {
+          hullLine.visible = false;
+        }
+      } else {
+        comOverlayGroup.visible = false;
+      }
+
       rebuildWires();
       requestRender();
     }
 
     // Physics & Multi-Board Firmware State
+    let physicsProfile: RobotPhysicsProfile = analyzeRobotAssembly(propsRef.current.parts);
     let sim = createInitialSimState(propsRef.current.parts);
+    let currentStability: StabilityState = physicsProfile.initialStability;
+    let prevFwdSpeed = 0;
+    let lastScrapeAudioTime = -5;
     const commBus = new Map<string, string[]>();
     const lastBusLog = new Map<string, number>();
     interface BoardRuntime {
@@ -784,17 +888,60 @@ export function Viewport3D(props: Viewport3DProps) {
         });
       }
 
-      if (sim.robotKind === 'car') {
-        // Differential-drive rover kinematics with ramp pitch/roll & obstacle bounce
-        const maxSpeed = 4.6;
-        const vL = (sim.motorLeft / 100) * maxSpeed;
-        const vR = (sim.motorRight / 100) * maxSpeed;
-        const targetForwardSpeed = (vL + vR) * 0.5;
-        const targetYawRate = (vR - vL) / 1.48;
+      if (physicsProfile.isBenchCircuit) {
+        // Stationary electronics / IoT / breadboard bench: sits flat on table while running live firmware
+        sim.x = 0;
+        sim.y = 0.02;
+        sim.z = 0;
+        sim.vx = 0;
+        sim.vy = 0;
+        sim.vz = 0;
+        sim.pitch = 0;
+        sim.roll = 0;
+        sim.pitchRate = 0;
+        sim.rollRate = 0;
+        sim.speedMs = 0;
+        currentStability = 'balanced';
+      } else if (sim.robotKind === 'car') {
+        // Real-world rigid-body car / legged physics driven by ACTUAL placed wheels/legs & Center of Mass
+        const mass = physicsProfile.totalMassKg;
+        const leftCount = physicsProfile.drivenLeft.length;
+        const rightCount = physicsProfile.drivenRight.length;
+        const totalDriven = leftCount + rightCount;
+        const expectedPerSide = physicsProfile.isLegged
+          ? (physicsProfile.contacts.length > 4 ? 3 : 2)
+          : 2;
+        const leftFactor = Math.min(1, leftCount / Math.max(1, expectedPerSide));
+        const rightFactor = Math.min(1, rightCount / Math.max(1, expectedPerSide));
+
+        // Unwheeled/unlegged chassis sits directly on ground and scrapes with high friction!
+        const hasAnySupport = physicsProfile.contacts.length > 0;
+        const scrapeDrag = !hasAnySupport ? 8.5 : !physicsProfile.isStaticallyBalanced ? 2.4 : 0.0;
+        const massAccelScale = Math.max(0.45, Math.min(1.4, 1.9 / mass));
+
+        const maxSpeed = hasAnySupport ? 4.6 : 0.0;
+        const vL = (sim.motorLeft / 100) * maxSpeed * leftFactor;
+        const vR = (sim.motorRight / 100) * maxSpeed * rightFactor;
+
+        // Asymmetric missing wheel drag: side with fewer wheels drags toward the damaged corner
+        let dragTorque = 0;
+        if (hasAnySupport && Math.abs(vL + vR) > 0.15) {
+          dragTorque = (leftFactor - rightFactor) * Math.sign(vL + vR || 1) * 1.1;
+        }
+        const targetForwardSpeed = (vL + vR) * 0.5 * (physicsProfile.isStaticallyBalanced ? 1.0 : 0.72);
+        const targetYawRate = (vR - vL) / 1.48 - dragTorque;
 
         const currentFwd = Math.cos(sim.yaw) * -sim.vz + Math.sin(sim.yaw) * -sim.vx;
-        const blendedFwd = THREE.MathUtils.damp(currentFwd, targetForwardSpeed, 6.5, dt);
-        sim.yawRate = THREE.MathUtils.damp(sim.yawRate, targetYawRate, 8.0, dt);
+        const blendedFwd = THREE.MathUtils.damp(
+          currentFwd,
+          targetForwardSpeed,
+          (hasAnySupport ? 6.2 * massAccelScale : 10.0) + scrapeDrag * 0.35,
+          dt
+        );
+        const fwdAccel = (blendedFwd - prevFwdSpeed) / Math.max(0.004, dt);
+        prevFwdSpeed = blendedFwd;
+
+        sim.yawRate = THREE.MathUtils.damp(sim.yawRate, targetYawRate, 6.8 * massAccelScale, dt);
         sim.yaw += sim.yawRate * dt;
 
         sim.vx = -Math.sin(sim.yaw) * blendedFwd;
@@ -803,8 +950,8 @@ export function Viewport3D(props: Viewport3DProps) {
         let nextX = sim.x + sim.vx * dt;
         let nextZ = sim.z + sim.vz * dt;
 
-        // Radius-based collision resolution against arena obstacles & curbs
-        const radius = 0.88;
+        // Radius-based collision resolution against arena obstacles, walls & curbs
+        const radius = Math.max(0.72, Math.min(1.25, physicsProfile.halfWidth * 0.95));
         for (const col of arena.colliders) {
           if (sim.y > col.maxY - 0.1) continue;
           const closestX = Math.max(col.minX, Math.min(nextX, col.maxX));
@@ -838,35 +985,117 @@ export function Viewport3D(props: Viewport3DProps) {
         const hLeft = arena.sampleGroundHeight(sim.x - cosY * 0.55, sim.z + sinY * 0.55);
         const hRight = arena.sampleGroundHeight(sim.x + cosY * 0.55, sim.z - sinY * 0.55);
 
-        const targetY = Math.max(hCenter, (hFront + hBack + hLeft + hRight) * 0.25) + 0.02;
-        sim.y = THREE.MathUtils.damp(sim.y, targetY, 16, dt);
-        sim.pitch = THREE.MathUtils.damp(sim.pitch, Math.atan2(hFront - hBack, 1.3), 12, dt);
-        sim.roll = THREE.MathUtils.damp(sim.roll, Math.atan2(hLeft - hRight, 1.1), 12, dt);
+        const slopePitch = Math.atan2(hFront - hBack, 1.3);
+        const slopeRoll = Math.atan2(hLeft - hRight, 1.1);
+
+        // Dynamic body roll/pitch from centrifugal turning force, braking/accel & REAL CoM/missing-wheel torque!
+        const lateralG = THREE.MathUtils.clamp(blendedFwd * sim.yawRate * 0.032 * (0.5 + physicsProfile.comY), -0.22, 0.22);
+        const accelG = THREE.MathUtils.clamp(fwdAccel * 0.016 * (0.5 + physicsProfile.comY), -0.18, 0.18);
+        // Subtle wobble/limp when driving on 3 wheels or uneven leg counts
+        const limpAmp = !physicsProfile.isStaticallyBalanced && hasAnySupport && Math.abs(blendedFwd) > 0.2 ? 0.045 : 0;
+        const limpOsc = Math.sin(sim.simTime * 11.5) * limpAmp;
+
+        const targetPitch = THREE.MathUtils.clamp(
+          slopePitch + physicsProfile.staticTargetPitch + accelG + limpOsc * 0.6,
+          -0.68,
+          0.68
+        );
+        const targetRoll = THREE.MathUtils.clamp(
+          slopeRoll + physicsProfile.staticTargetRoll + lateralG + limpOsc,
+          -0.72,
+          0.72
+        );
+
+        // Spring-damper rotational dynamics weighted by moments of inertia
+        const kPitch = 28 / Math.max(0.25, physicsProfile.inertiaPitch);
+        const kRoll = 26 / Math.max(0.25, physicsProfile.inertiaRoll);
+        sim.pitchRate = THREE.MathUtils.damp(sim.pitchRate, (targetPitch - sim.pitch) * Math.min(18, kPitch * 0.45), 9.5, dt);
+        sim.rollRate = THREE.MathUtils.damp(sim.rollRate, (targetRoll - sim.roll) * Math.min(18, kRoll * 0.45), 9.5, dt);
+        sim.pitch += sim.pitchRate * dt;
+        sim.roll += sim.rollRate * dt;
+
+        // Vertical drop onto bare chassis when wheels are removed or body tips hard!
+        const tipSag = (Math.abs(sim.roll) * 0.34 + Math.abs(sim.pitch) * 0.22);
+        const groundBase = !hasAnySupport ? -0.12 : 0.02 + Math.max(-0.14, -tipSag * 0.28);
+        const targetY = Math.max(hCenter, (hFront + hBack + hLeft + hRight) * 0.25) + groundBase;
+        if (sim.y > targetY + 0.06) {
+          sim.vy -= 14.0 * dt;
+          sim.y = Math.max(targetY, sim.y + sim.vy * dt);
+          if (sim.y <= targetY && sim.vy < -0.7) {
+            impactSpeed = Math.max(impactSpeed, Math.abs(sim.vy));
+            sim.vy = 0;
+          }
+        } else {
+          sim.y = THREE.MathUtils.damp(sim.y, targetY, 15, dt);
+          sim.vy = 0;
+        }
+
+        // Play scraping thud when an imbalanced/missing-wheel corner drags while moving
+        if (
+          !physicsProfile.isStaticallyBalanced &&
+          Math.abs(blendedFwd) > 0.45 &&
+          sim.simTime - lastScrapeAudioTime > 0.65 &&
+          (Math.abs(sim.roll) > 0.22 || totalDriven === 0)
+        ) {
+          lastScrapeAudioTime = sim.simTime;
+          audio.playCollision(0.5);
+        }
+
+        currentStability = !hasAnySupport
+          ? 'grounded'
+          : Math.abs(sim.roll) > 0.36 || Math.abs(sim.pitch) > 0.32
+          ? 'tipped'
+          : !physicsProfile.isStaticallyBalanced || Math.abs(sim.roll) > 0.16 || Math.abs(sim.pitch) > 0.14
+          ? 'imbalanced'
+          : 'balanced';
+
         sim.speedMs = Math.hypot(sim.vx, sim.vz);
-
-        sim.wheelAngleL += vL * dt * 3.8;
-        sim.wheelAngleR += vR * dt * 3.8;
+        sim.wheelAngleL += (leftCount > 0 ? (sim.motorLeft / 100) * 4.6 : 0) * dt * 3.8;
+        sim.wheelAngleR += (rightCount > 0 ? (sim.motorRight / 100) * 4.6 : 0) * dt * 3.8;
       } else {
-        // Quadcopter 4-rotor thrust, torque, attitude & drag physics
-        const [fl, fr, rl, rr] = sim.throttles;
-        const totalThrottle = (fl + fr + rl + rr) * 0.25;
+        // Real-world rigid-body quadcopter/drone physics from ACTUAL placed brushless rotors & CoM!
         const gravity = 9.81;
-        // Hover at ~52% throttle
-        const liftAccel = (totalThrottle / 52) * gravity;
+        const mass = physicsProfile.totalMassKg;
+        const rotors = physicsProfile.rotors;
+        //Calibrate so a healthy 4-rotor drone hovers around ~52% collective throttle
+        const perRotorMaxThrust = (mass * gravity) / (4 * 0.52);
 
-        const pitchTorque = ((rl + rr) - (fl + fr)) * 0.048;
-        const rollTorque = ((fl + rl) - (fr + rr)) * 0.048;
-        const yawTorque = ((fl + rr) - (fr + rl)) * 0.028;
+        let totalLift = 0;
+        let torquePitch = 0;
+        let torqueRoll = 0;
+        let torqueYaw = 0;
 
-        sim.pitchRate = THREE.MathUtils.damp(sim.pitchRate, pitchTorque - sim.pitch * 3.2, 7.5, dt);
-        sim.rollRate = THREE.MathUtils.damp(sim.rollRate, rollTorque - sim.roll * 3.2, 7.5, dt);
-        sim.yawRate = THREE.MathUtils.damp(sim.yawRate, yawTorque, 5.0, dt);
+        for (const r of rotors) {
+          const thr = Math.max(0, Math.min(100, sim.throttles[r.quadSlot] ?? 0));
+          const thrustN = (thr / 100) * perRotorMaxThrust;
+          totalLift += thrustN;
+          const dx = r.x - physicsProfile.comX;
+          const dz = r.z - physicsProfile.comZ;
+          // Lifting +X (right) creates +roll (wait: +roll lifts right side!). Lifting -Z (front) creates +pitch (nose lifts!).
+          torqueRoll += thrustN * dx * 1.15;
+          torquePitch += -thrustN * dz * 1.15;
+          torqueYaw += thrustN * r.spinSign * 0.16;
+        }
 
-        sim.pitch = THREE.MathUtils.clamp(sim.pitch + sim.pitchRate * dt, -0.42, 0.42);
-        sim.roll = THREE.MathUtils.clamp(sim.roll + sim.rollRate * dt, -0.42, 0.42);
-        sim.yaw += sim.yawRate * dt;
+        // Restorative stabilization damping scales down severely if fewer than 4 rotors exist (real drone flips!)
+        const flightCtrlGain = rotors.length >= 4 ? 3.2 : 0.45;
+        const maxTilt = rotors.length >= 4 ? 0.55 : 1.45;
 
-        // Thrust vector tilted by pitch/roll
+        const pitchAccel = (torquePitch / Math.max(0.08, physicsProfile.inertiaPitch)) - sim.pitch * flightCtrlGain;
+        const rollAccel = (torqueRoll / Math.max(0.08, physicsProfile.inertiaRoll)) - sim.roll * flightCtrlGain;
+        const yawAccel = (torqueYaw / Math.max(0.12, physicsProfile.inertiaYaw));
+
+        const airborne = sim.y > arena.sampleGroundHeight(sim.x, sim.z) + 0.19;
+        if (airborne || totalLift > mass * gravity * 0.55) {
+          sim.pitchRate = THREE.MathUtils.damp(sim.pitchRate + pitchAccel * dt, 0, 2.8, dt);
+          sim.rollRate = THREE.MathUtils.damp(sim.rollRate + rollAccel * dt, 0, 2.8, dt);
+          sim.yawRate = THREE.MathUtils.damp(sim.yawRate + yawAccel * dt, 0, 3.2, dt);
+          sim.pitch = THREE.MathUtils.clamp(sim.pitch + sim.pitchRate * dt, -maxTilt, maxTilt);
+          sim.roll = THREE.MathUtils.clamp(sim.roll + sim.rollRate * dt, -maxTilt, maxTilt);
+          sim.yaw += sim.yawRate * dt;
+        }
+
+        const liftAccel = totalLift / mass;
         const sinY = Math.sin(sim.yaw);
         const cosY = Math.cos(sim.yaw);
         const thrustFwd = -Math.sin(sim.pitch) * liftAccel;
@@ -874,7 +1103,7 @@ export function Viewport3D(props: Viewport3DProps) {
 
         const ax = thrustFwd * sinY + thrustRight * cosY - sim.vx * 1.15;
         const az = thrustFwd * cosY - thrustRight * sinY - sim.vz * 1.15;
-        const ay = liftAccel * Math.cos(sim.pitch) * Math.cos(sim.roll) - gravity - sim.vy * 1.35;
+        const ay = liftAccel * Math.cos(sim.pitch) * Math.cos(sim.roll) - gravity - sim.vy * 1.25;
 
         sim.vx += ax * dt;
         sim.vy += ay * dt;
@@ -895,12 +1124,31 @@ export function Viewport3D(props: Viewport3DProps) {
           sim.vy = Math.max(0, sim.vy);
           sim.vx *= 0.85;
           sim.vz *= 0.85;
-          sim.pitch = THREE.MathUtils.damp(sim.pitch, 0, 12, dt);
-          sim.roll = THREE.MathUtils.damp(sim.roll, 0, 12, dt);
+          if (rotors.length >= 4) {
+            sim.pitch = THREE.MathUtils.damp(sim.pitch, physicsProfile.staticTargetPitch * 0.2, 10, dt);
+            sim.roll = THREE.MathUtils.damp(sim.roll, physicsProfile.staticTargetRoll * 0.2, 10, dt);
+          } else {
+            // Crashed/missing-rotor drone stays tilted on ground!
+            sim.pitch = THREE.MathUtils.damp(sim.pitch, THREE.MathUtils.clamp(sim.pitch, -0.55, 0.55), 5, dt);
+            sim.roll = THREE.MathUtils.damp(sim.roll, THREE.MathUtils.clamp(sim.roll, -0.55, 0.55), 5, dt);
+          }
+          sim.pitchRate *= 0.6;
+          sim.rollRate *= 0.6;
         }
 
+        currentStability = rotors.length === 0
+          ? 'grounded'
+          : Math.abs(sim.roll) > 0.6 || Math.abs(sim.pitch) > 0.6
+          ? 'tipped'
+          : rotors.length < 4 || !physicsProfile.isStaticallyBalanced
+          ? 'imbalanced'
+          : 'balanced';
+
+        const avgThr = rotors.length > 0
+          ? rotors.reduce((acc, r) => acc + (sim.throttles[r.quadSlot] ?? 0), 0) / rotors.length
+          : 0;
         sim.speedMs = Math.hypot(sim.vx, sim.vy, sim.vz);
-        sim.propAngle += ((totalThrottle / 100) * 42 + 4) * dt;
+        sim.propAngle += ((avgThr / 100) * 42 + (rotors.length > 0 ? 3 : 0)) * dt;
       }
 
       // Movable Physics Boxes: robot push impulses, box-box transfer, wall bounce & friction
@@ -936,12 +1184,19 @@ export function Viewport3D(props: Viewport3DProps) {
               b.vx += nx * pushImpulse;
               b.vz += nz * pushImpulse;
               b.yawRate += (nx * -relVz + nz * relVx) * 0.45;
-              b.tiltX += nz * Math.min(0.18, pushImpulse * 0.06);
-              b.tiltZ -= nx * Math.min(0.18, pushImpulse * 0.06);
-              sim.vx *= 0.78;
-              sim.vz *= 0.78;
+              if (b.isCone) {
+                // Lightweight traffic cones tip fully onto their side (~85°) when knocked!
+                b.tippedAngle = Math.min(1.48, (b.tippedAngle ?? 0) + Math.max(0.55, pushImpulse * 0.7));
+                b.tipDirX = nx;
+                b.tipDirZ = nz;
+              } else {
+                b.tiltX += nz * Math.min(0.18, pushImpulse * 0.06);
+                b.tiltZ -= nx * Math.min(0.18, pushImpulse * 0.06);
+              }
+              sim.vx *= b.isCone ? 0.94 : 0.78;
+              sim.vz *= b.isCone ? 0.94 : 0.78;
               sim.colliding = true;
-              impactSpeed = Math.max(impactSpeed, approach);
+              impactSpeed = Math.max(impactSpeed, b.isCone ? approach * 0.45 : approach);
             }
           }
         }
@@ -1021,24 +1276,38 @@ export function Viewport3D(props: Viewport3DProps) {
         if (Math.abs(b.vx) < 0.01) b.vx = 0;
         if (Math.abs(b.vz) < 0.01) b.vz = 0;
 
-        b.tiltX = THREE.MathUtils.damp(b.tiltX, 0, 10, dt);
-        b.tiltZ = THREE.MathUtils.damp(b.tiltZ, 0, 10, dt);
+        if (b.isCone) {
+          // Tipped cones settle flat on their side instead of magically snapping back upright
+          const targetTip = (b.tippedAngle ?? 0) > 0.35 ? 1.48 : 0;
+          b.tippedAngle = THREE.MathUtils.damp(b.tippedAngle ?? 0, targetTip, 6.5, dt);
+          const dirX = b.tipDirX ?? 0;
+          const dirZ = b.tipDirZ ?? 1;
+          b.tiltX = dirZ * b.tippedAngle;
+          b.tiltZ = -dirX * b.tippedAngle;
+          const groundY = arena.sampleGroundHeight(b.x, b.z) + (b.tippedAngle > 0.6 ? 0.16 : 0);
+          b.y = THREE.MathUtils.damp(b.y, groundY, 16, dt);
+          b.mesh.position.set(b.x, b.y, b.z);
+          b.mesh.rotation.set(b.tiltX, b.yaw, b.tiltZ);
+        } else {
+          b.tiltX = THREE.MathUtils.damp(b.tiltX, 0, 10, dt);
+          b.tiltZ = THREE.MathUtils.damp(b.tiltZ, 0, 10, dt);
 
-        const groundY = arena.sampleGroundHeight(b.x, b.z) + b.halfSize;
-        if (b.y > groundY) {
-          b.vy -= 14 * dt;
-          b.y += b.vy * dt;
-          if (b.y < groundY) {
-            b.y = groundY;
+          const groundY = arena.sampleGroundHeight(b.x, b.z) + b.halfSize;
+          if (b.y > groundY) {
+            b.vy -= 14 * dt;
+            b.y += b.vy * dt;
+            if (b.y < groundY) {
+              b.y = groundY;
+              b.vy = 0;
+            }
+          } else {
+            b.y = THREE.MathUtils.damp(b.y, groundY, 18, dt);
             b.vy = 0;
           }
-        } else {
-          b.y = THREE.MathUtils.damp(b.y, groundY, 18, dt);
-          b.vy = 0;
-        }
 
-        b.mesh.position.set(b.x, b.y, b.z);
-        b.mesh.rotation.set(b.tiltX, b.yaw, b.tiltZ);
+          b.mesh.position.set(b.x, b.y, b.z);
+          b.mesh.rotation.set(b.tiltX, b.yaw, b.tiltZ);
+        }
       }
 
       // Real-time Web Audio synthesizer update (motor/rotor whir, sonar pings, crashes)
@@ -1209,6 +1478,13 @@ export function Viewport3D(props: Viewport3DProps) {
             const rt = (activeId && compiledByBoard.get(activeId)) || compiledByBoard.values().next().value;
             return rt ? rt.program.getPinSnapshot().pinValues : {};
           })(),
+          totalMassKg: physicsProfile.totalMassKg,
+          comOffset: [physicsProfile.comX, physicsProfile.comZ],
+          stabilityState: currentStability,
+          supportCount: physicsProfile.contacts.length,
+          wheelCountL: physicsProfile.drivenLeft.length,
+          wheelCountR: physicsProfile.drivenRight.length,
+          rotorCount: physicsProfile.rotors.length,
         });
       }
     }
@@ -1289,7 +1565,11 @@ export function Viewport3D(props: Viewport3DProps) {
     });
 
     function resetSimulation() {
+      physicsProfile = analyzeRobotAssembly(propsRef.current.parts);
       sim = createInitialSimState(propsRef.current.parts);
+      currentStability = physicsProfile.initialStability;
+      prevFwdSpeed = 0;
+      lastScrapeAudioTime = -5;
       commBus.clear();
       lastBusLog.clear();
       arena.resetDynamicBoxes();
@@ -1320,6 +1600,13 @@ export function Viewport3D(props: Viewport3DProps) {
           controls.update();
         }
         recompileCode();
+        if (physicsProfile.missingNotes.length > 0) {
+          propsRef.current.onSerial(
+            'warn',
+            `Physics (${physicsProfile.totalMassKg.toFixed(2)} kg): ${physicsProfile.missingNotes.join(' · ')}`,
+            0
+          );
+        }
       } else {
         controls.enabled = true;
         camera.up.set(0, 1, 0);
@@ -1408,11 +1695,25 @@ export function Viewport3D(props: Viewport3DProps) {
     }
 
     const onPointerDown = (e: PointerEvent) => {
-      if (propsRef.current.mode !== 'build' || e.button !== 0) return;
+      if (e.button !== 0) return;
       pointerDownX = e.clientX;
       pointerDownY = e.clientY;
       updatePointer(e.clientX, e.clientY);
       raycaster.setFromCamera(_pointer, camera);
+
+      // Interactive obstacle spawning (works in BOTH Play & Build modes!)
+      const spTool = propsRef.current.spawnTool;
+      if (spTool && propsRef.current.onSpawnObstacle) {
+        _dragPlane.set(_up, 0);
+        if (raycaster.ray.intersectPlane(_dragPlane, _vecA)) {
+          const sx = THREE.MathUtils.clamp(Math.round(_vecA.x * 2) / 2, -arena.arenaHalf + 2.5, arena.arenaHalf - 2.5);
+          const sz = THREE.MathUtils.clamp(Math.round(_vecA.z * 2) / 2, -arena.arenaHalf + 2.5, arena.arenaHalf - 2.5);
+          propsRef.current.onSpawnObstacle(spTool, [sx, 0, sz], propsRef.current.spawnRotation ?? 0);
+          return;
+        }
+      }
+
+      if (propsRef.current.mode !== 'build') return;
 
       if (propsRef.current.buildTool === 'wire') {
         const pinHits = raycaster.intersectObjects(pinHitObjects, false);
@@ -1447,6 +1748,25 @@ export function Viewport3D(props: Viewport3DProps) {
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      const spTool = propsRef.current.spawnTool;
+      if (spTool) {
+        updatePointer(e.clientX, e.clientY);
+        raycaster.setFromCamera(_pointer, camera);
+        _dragPlane.set(_up, 0);
+        if (raycaster.ray.intersectPlane(_dragPlane, _vecA)) {
+          const sx = THREE.MathUtils.clamp(Math.round(_vecA.x * 2) / 2, -arena.arenaHalf + 2.5, arena.arenaHalf - 2.5);
+          const sz = THREE.MathUtils.clamp(Math.round(_vecA.z * 2) / 2, -arena.arenaHalf + 2.5, arena.arenaHalf - 2.5);
+          setGhostShape(spTool, propsRef.current.spawnRotation ?? 0);
+          ghostGroup.position.set(sx, 0, sz);
+          ghostGroup.visible = true;
+          requestRender();
+        }
+        return;
+      } else if (ghostGroup.visible) {
+        ghostGroup.visible = false;
+        requestRender();
+      }
+
       if (!draggingPartId || propsRef.current.mode !== 'build') return;
       updatePointer(e.clientX, e.clientY);
       raycaster.setFromCamera(_pointer, camera);
@@ -1520,6 +1840,14 @@ export function Viewport3D(props: Viewport3DProps) {
         audio.setVolume(volume);
       },
       unlockAudio: () => audio.unlock(),
+      syncObstacles: (obstacles: ArenaObstacle[]) => {
+        arena.syncCustomObstacles(obstacles);
+        requestRender();
+      },
+      updateSpawnGhost: (kind: ArenaObstacleKind | null, rotY: number) => {
+        setGhostShape(kind, rotY);
+        requestRender();
+      },
     };
 
     // Initial scene setup (render frame 1 immediately so viewport is never blank on load)
@@ -1591,6 +1919,14 @@ export function Viewport3D(props: Viewport3DProps) {
       engineRef.current?.recompileSingleBoard(props.uploadBoardNonce.boardId);
     }
   }, [props.uploadBoardNonce]);
+
+  useEffect(() => {
+    engineRef.current?.syncObstacles(props.customObstacles ?? []);
+  }, [props.customObstacles]);
+
+  useEffect(() => {
+    engineRef.current?.updateSpawnGhost(props.spawnTool ?? null, props.spawnRotation ?? 0);
+  }, [props.spawnTool, props.spawnRotation]);
 
   const handleDragOver = (e: React.DragEvent) => {
     if (props.mode !== 'build') return;

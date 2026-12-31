@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -20,7 +20,11 @@ import {
   PanelRightOpen,
   Play,
   RotateCcw,
+  RotateCw,
   Square,
+  Trash2,
+  TrendingUp,
+  Triangle,
   Video,
   Volume2,
   VolumeX,
@@ -46,9 +50,12 @@ import {
   loadSavedCustomPcbs,
   persistCustomPcbs,
 } from './sim/pcbStorage';
+import { analyzeRobotAssembly } from './sim/physics';
 import type { CustomPcbDesign } from './types/pcb';
 import type {
   AppMode,
+  ArenaObstacle,
+  ArenaObstacleKind,
   BuildTool,
   CameraPreset,
   ManualInputState,
@@ -145,6 +152,11 @@ export default function App() {
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [pendingPin, setPendingPin] = useState<{ partId: string; pinId: string } | null>(null);
   const [rightTab, setRightTab] = useState<RightTab>('code');
+
+  // Interactive physics arena obstacles spawned by user
+  const [customObstacles, setCustomObstacles] = useState<ArenaObstacle[]>([]);
+  const [spawnTool, setSpawnTool] = useState<ArenaObstacleKind | null>(null);
+  const [spawnRotation, setSpawnRotation] = useState<number>(0);
 
   // Nonces for imperative viewport triggers
   const [runNonce, setRunNonce] = useState(0);
@@ -414,10 +426,38 @@ export default function App() {
   const addPart = useCallback((type: PartType, customPos?: [number, number, number]) => {
     const def = getPartDef(type);
     const id = makeId(type.replace(/-/g, '_'));
-    const offset = (parts.length % 5) * 0.12 - 0.24;
-    const position: [number, number, number] = customPos
-      ? [customPos[0], def.defaultMountHeight, customPos[2]]
-      : [Math.round(offset * 100) / 100, def.defaultMountHeight, 0];
+    const hasChassis = parts.some(
+      (p) =>
+        p.type === '4wd-chassis' ||
+        p.type === 'quad-chassis' ||
+        p.type === 'robodog-chassis' ||
+        p.type === 'hexapod-chassis'
+    );
+    const isMechanicalBase =
+      type === '4wd-chassis' ||
+      type === 'quad-chassis' ||
+      type === 'robodog-chassis' ||
+      type === 'hexapod-chassis' ||
+      type === 'bo-motor-wheel' ||
+      type === 'mecanum-wheel' ||
+      type === 'robot-leg-3dof' ||
+      type === 'brushless-rotor';
+    const mountY = !hasChassis && !isMechanicalBase ? 0.02 : def.defaultMountHeight;
+    let position: [number, number, number];
+    if (customPos) {
+      position = [customPos[0], mountY, customPos[2]];
+    } else if (!hasChassis && !isMechanicalBase) {
+      const col = parts.length % 4;
+      const row = Math.floor(parts.length / 4);
+      position = [
+        Math.round((-0.9 + col * 0.62) * 100) / 100,
+        mountY,
+        Math.round((-0.35 + row * 0.56) * 100) / 100,
+      ];
+    } else {
+      const offset = (parts.length % 5) * 0.12 - 0.24;
+      position = [Math.round(offset * 100) / 100, mountY, 0];
+    }
     setParts((prev) => {
       if (prev.length >= 100) return prev;
       return [...prev, { id, type, label: def.name.split(' ')[0], position, rotationY: 0 }];
@@ -430,7 +470,7 @@ export default function App() {
     }
     setSelectedPartId(id);
     setPresetType('custom');
-  }, [parts.length]);
+  }, [parts]);
 
   const handleSaveCustomBoard = useCallback((board: CustomPcbDesign) => {
     const updated: CustomPcbDesign = { ...board, updatedAt: Date.now() };
@@ -686,11 +726,44 @@ export default function App() {
     });
   }, []);
 
+  const handleSpawnObstacle = useCallback(
+    (kind: ArenaObstacleKind, pos: [number, number, number], rotY: number) => {
+      const id = makeId(`obs_${kind}`);
+      setCustomObstacles((prev) => {
+        if (prev.length >= 40) return prev;
+        return [...prev, { id, kind, position: pos, rotationY: rotY }];
+      });
+      pushSerial(
+        'info',
+        `Spawned ${kind} at (${pos[0].toFixed(1)}, ${pos[2].toFixed(1)}).`,
+        telemetry.simTime
+      );
+    },
+    [pushSerial, telemetry.simTime]
+  );
+
+  const toggleSpawnTool = useCallback((kind: ArenaObstacleKind) => {
+    setSpawnTool((cur) => (cur === kind ? null : kind));
+    setPendingPin(null);
+    setSelectedPartId(null);
+  }, []);
+
+  const buildPhysics = useMemo(() => analyzeRobotAssembly(parts), [parts]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (mode !== 'play') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
+      if (e.code === 'Escape' && spawnTool) {
+        setSpawnTool(null);
+        return;
+      }
+      if (e.code === 'KeyR' && spawnTool && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setSpawnRotation((r) => (r + Math.PI / 2) % (Math.PI * 2));
+        return;
+      }
+      if (mode !== 'play') return;
       if (e.code === 'KeyC' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         cycleCameraPreset();
@@ -698,7 +771,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode, cycleCameraPreset]);
+  }, [mode, cycleCameraPreset, spawnTool]);
 
   const currentZone = getZoneName(telemetry.x, telemetry.z);
 
@@ -742,7 +815,7 @@ export default function App() {
               <option value="spider">6-Leg Spider Hexapod</option>
               <option value="arm-station">4-DOF Arm & Breadboard</option>
               <option value="multi-swarm">Multi-Board Swarm (3×)</option>
-              <option value="blank">Blank Workbench</option>
+              <option value="blank">Blank Workbench (Circuit / IoT)</option>
             </select>
             <select
               aria-label="Add Build Side-by-Side"
@@ -941,6 +1014,10 @@ export default function App() {
               boardCodes={boardCodes}
               activeMcuId={resolvedActiveMcuId}
               uploadBoardNonce={uploadBoardNonce}
+              customObstacles={customObstacles}
+              spawnTool={spawnTool}
+              spawnRotation={spawnRotation}
+              onSpawnObstacle={handleSpawnObstacle}
             />
 
             {/* Compact floating viewport tool bar (solid rgba, NO backdrop-filter over WebGL) */}
@@ -1049,6 +1126,63 @@ export default function App() {
                   </button>
                 </>
               )}
+
+              {/* Interactive Physics Obstacle Spawner (Cones, Ramps, Walls) */}
+              <div className="w-px h-4 bg-[#2a323e] mx-0.5" />
+              <button
+                type="button"
+                onClick={() => toggleSpawnTool('cone')}
+                title="Spawn knockable traffic cone (click ground)"
+                className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  spawnTool === 'cone' ? 'bg-[#ff5a1f] text-white' : 'text-[#cbd5e1] hover:bg-[#232a34]'
+                }`}
+              >
+                <Triangle className="w-3 h-3" />
+                <span className="hidden lg:inline">Cone</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSpawnTool('ramp')}
+                title="Spawn drive-over ramp (press R to rotate)"
+                className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  spawnTool === 'ramp' ? 'bg-[#d99438] text-[#111418]' : 'text-[#cbd5e1] hover:bg-[#232a34]'
+                }`}
+              >
+                <TrendingUp className="w-3 h-3" />
+                <span className="hidden lg:inline">Ramp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSpawnTool('wall')}
+                title="Spawn concrete barrier wall (press R to rotate)"
+                className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  spawnTool === 'wall' ? 'bg-[#94a3b8] text-[#111418]' : 'text-[#cbd5e1] hover:bg-[#232a34]'
+                }`}
+              >
+                <Square className="w-3 h-3" />
+                <span className="hidden lg:inline">Wall</span>
+              </button>
+              {spawnTool && (
+                <button
+                  type="button"
+                  onClick={() => setSpawnRotation((r) => (r + Math.PI / 2) % (Math.PI * 2))}
+                  title="Rotate obstacle 90° (shortcut: R)"
+                  className="flex items-center gap-1 px-1.5 py-1 rounded text-xs text-[#38bdf8] hover:bg-[#232a34] cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" />
+                </button>
+              )}
+              {customObstacles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCustomObstacles([])}
+                  title={`Clear ${customObstacles.length} spawned obstacle(s)`}
+                  className="flex items-center gap-1 px-1.5 py-1 rounded text-xs text-[#f87171] hover:bg-[#232a34] cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span className="font-mono text-[10px]">{customObstacles.length}</span>
+                </button>
+              )}
             </div>
 
             {/* First-Person Robot Camera Viewfinder HUD (pointer-events-none, NO backdrop-filter) */}
@@ -1076,12 +1210,81 @@ export default function App() {
               </div>
             )}
 
+            {/* Obstacle spawn active banner */}
+            {spawnTool && (
+              <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded-md bg-[#161a20]/94 border border-[#38bdf8]/60 text-xs text-[#eef2f6] whitespace-nowrap">
+                Click ground to place <span className="font-semibold text-[#38bdf8] uppercase">{spawnTool}</span> ·{' '}
+                <span className="text-[#98a6b8]">R to rotate · Esc to exit</span>
+              </div>
+            )}
+
             {/* Wire mode prompt banner */}
-            {mode === 'build' && buildTool === 'wire' && (
+            {mode === 'build' && buildTool === 'wire' && !spawnTool && (
               <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded-md bg-[#161a20]/94 border border-[#2a323e] text-xs text-[#eef2f6] whitespace-nowrap">
                 {pendingPin
                   ? `Select destination pin to connect from ${pendingPin.pinId}…`
                   : 'Click any two colored pin terminals to route a 3D jumper wire.'}
+              </div>
+            )}
+
+            {/* Empty blank workbench hint */}
+            {mode === 'build' && parts.length === 0 && !spawnTool && (
+              <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-10 px-3.5 py-2 rounded-md bg-[#161a20]/90 border border-[#2a323e] text-xs text-[#cbd5e1] text-center max-w-[360px]">
+                Blank workbench — click or drag a breadboard, board, sensor, LED, resistor, or LCD from the left panel to practice circuits.
+              </div>
+            )}
+
+            {/* Build Mode live Real-World Physics & Balance readout */}
+            {mode === 'build' && (
+              <div className="absolute bottom-3 left-3 z-10 px-2.5 py-1.5 rounded-md bg-[#161a20]/92 border border-[#2a323e] flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-[#eef2f6] max-w-[340px]">
+                {parts.length === 0 ? (
+                  <div className="text-[#98a6b8]">Empty · Circuit &amp; IoT Workbench</div>
+                ) : buildPhysics.isBenchCircuit ? (
+                  <>
+                    <div>
+                      <span className="text-[#8594a6] mr-1">Parts</span>
+                      <span>{parts.length}</span>
+                    </div>
+                    <div>
+                      <span className="text-[#8594a6] mr-1">Mass</span>
+                      <span>{buildPhysics.totalMassKg.toFixed(2)} kg</span>
+                    </div>
+                    <div className="text-[#38bdf8]">Circuit Bench</div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <span className="text-[#8594a6] mr-1">Mass</span>
+                      <span>{buildPhysics.totalMassKg.toFixed(2)} kg</span>
+                    </div>
+                    {buildPhysics.robotKind === 'drone' ? (
+                      <div>
+                        <span className="text-[#8594a6] mr-1">Rotors</span>
+                        <span>{buildPhysics.rotors.length}/4</span>
+                      </div>
+                    ) : (
+                      <div>
+                        <span className="text-[#8594a6] mr-1">L/R</span>
+                        <span>
+                          {buildPhysics.drivenLeft.length}/{buildPhysics.drivenRight.length}
+                        </span>
+                      </div>
+                    )}
+                    <div
+                      className={
+                        buildPhysics.initialStability === 'balanced'
+                          ? 'text-[#4ade80]'
+                          : buildPhysics.initialStability === 'imbalanced'
+                          ? 'text-[#fbbf24]'
+                          : 'text-[#f87171]'
+                      }
+                    >
+                      {buildPhysics.initialStability === 'balanced'
+                        ? 'Balanced'
+                        : buildPhysics.missingNotes[0] ?? 'Imbalanced'}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -1101,16 +1304,51 @@ export default function App() {
                     <span className="text-[#8594a6] mr-1">Alt</span>
                     <span>{telemetry.altitudeM.toFixed(2)} m</span>
                   </div>
+                ) : buildPhysics.isBenchCircuit ? (
+                  <div>
+                    <span className="text-[#8594a6] mr-1">Mode</span>
+                    <span className="text-[#38bdf8]">Bench</span>
+                  </div>
                 ) : (
                   <div>
                     <span className="text-[#8594a6] mr-1">Spd</span>
                     <span>{telemetry.speedMs.toFixed(2)} m/s</span>
                   </div>
                 )}
-                <div className="hidden sm:block">
-                  <span className="text-[#8594a6] mr-1">Hdg</span>
-                  <span>{telemetry.yawDeg.toFixed(0)}°</span>
-                </div>
+                {!buildPhysics.isBenchCircuit && (
+                  <div className="hidden sm:block">
+                    <span className="text-[#8594a6] mr-1">Hdg</span>
+                    <span>{telemetry.yawDeg.toFixed(0)}°</span>
+                  </div>
+                )}
+                {telemetry.totalMassKg !== undefined && telemetry.totalMassKg > 0 && (
+                  <div className="hidden lg:block">
+                    <span className="text-[#8594a6] mr-1">Mass</span>
+                    <span>{telemetry.totalMassKg.toFixed(2)}kg</span>
+                  </div>
+                )}
+                {telemetry.stabilityState && !buildPhysics.isBenchCircuit && (
+                  <div
+                    className={
+                      telemetry.stabilityState === 'balanced'
+                        ? 'text-[#4ade80]'
+                        : telemetry.stabilityState === 'imbalanced'
+                        ? 'text-[#fbbf24]'
+                        : 'text-[#f87171]'
+                    }
+                  >
+                    {telemetry.stabilityState === 'balanced'
+                      ? 'Balanced'
+                      : telemetry.stabilityState === 'imbalanced'
+                      ? 'Imbalanced'
+                      : telemetry.stabilityState === 'tipped'
+                      ? 'Tipped'
+                      : 'Grounded'}
+                  </div>
+                )}
+                {buildPhysics.isBenchCircuit && (
+                  <div className="text-[#4ade80]">Circuit Live</div>
+                )}
               </div>
             )}
 

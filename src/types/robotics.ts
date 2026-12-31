@@ -150,6 +150,17 @@ export type PresetKey =
   | 'multi-swarm'
   | 'blank';
 
+export type ArenaObstacleKind = 'cone' | 'ramp' | 'wall';
+
+export interface ArenaObstacle {
+  id: string;
+  kind: ArenaObstacleKind;
+  position: [number, number, number];
+  rotationY: number;
+}
+
+export type StabilityState = 'balanced' | 'imbalanced' | 'tipped' | 'grounded';
+
 export interface TelemetrySnapshot {
   ultrasonicCm: number;
   altitudeM: number;
@@ -167,6 +178,13 @@ export interface TelemetrySnapshot {
   robotKind: 'car' | 'drone';
   colliding: boolean;
   activePins: Record<string, number>;
+  totalMassKg?: number;
+  comOffset?: [number, number];
+  stabilityState?: StabilityState;
+  supportCount?: number;
+  wheelCountL?: number;
+  wheelCountR?: number;
+  rotorCount?: number;
 }
 
 export interface SerialEntry {

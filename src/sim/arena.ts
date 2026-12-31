@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ArenaObstacle } from '../types/robotics';
 import type { ProceduralTextureSet } from './textures';
 
 export interface BoxCollider {
@@ -22,7 +23,7 @@ export interface RampSurface {
 
 export interface DynamicBox {
   id: string;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
   x: number;
   y: number;
   z: number;
@@ -38,6 +39,11 @@ export interface DynamicBox {
   spawnX: number;
   spawnZ: number;
   spawnYaw: number;
+  isCone?: boolean;
+  isCustom?: boolean;
+  tippedAngle?: number;
+  tipDirX?: number;
+  tipDirZ?: number;
 }
 
 export interface ArenaData {
@@ -49,6 +55,7 @@ export interface ArenaData {
   arenaHalf: number;
   sampleGroundHeight: (x: number, z: number) => number;
   resetDynamicBoxes: () => void;
+  syncCustomObstacles: (obstacles: ArenaObstacle[]) => void;
 }
 
 export function buildArena(textures: ProceduralTextureSet): ArenaData {
@@ -732,12 +739,246 @@ export function buildArena(textures: ProceduralTextureSet): ArenaData {
       box.yawRate = 0;
       box.tiltX = 0;
       box.tiltZ = 0;
+      box.tippedAngle = 0;
+      box.tipDirX = 0;
+      box.tipDirZ = 0;
       const g = sampleGroundHeight(box.x, box.z);
-      box.y = g + box.halfSize;
+      box.y = box.isCone ? g : g + box.halfSize;
       box.mesh.position.set(box.x, box.y, box.z);
       box.mesh.rotation.set(0, box.yaw, 0);
     }
   }
 
-  return { group, raycastTargets, colliders, ramps, dynamicBoxes, arenaHalf, sampleGroundHeight, resetDynamicBoxes };
+  // Dedicated group & registries for user-spawned interactive obstacles
+  const customObsGroup = new THREE.Group();
+  customObsGroup.name = 'custom_obstacles';
+  group.add(customObsGroup);
+
+  const customRaycasts: THREE.Object3D[] = [];
+  const customColliderIds = new Set<string>();
+  const customRamps: RampSurface[] = [];
+
+  const coneOrangeMat = new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.48, metalness: 0.04 });
+  const coneStripeMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.35,
+    metalness: 0.12,
+    emissive: 0x334155,
+    emissiveIntensity: 0.25,
+  });
+  const coneBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.85, metalness: 0.08 });
+  const barrierMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8, metalness: 0.08 });
+  const customRampMat = new THREE.MeshStandardMaterial({ color: 0xd99438, roughness: 0.62, metalness: 0.14 });
+
+  function buildTrafficConeMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.06, 0.54), coneBaseMat);
+    base.position.y = 0.03;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.22, 0.72, 16), coneOrangeMat);
+    body.position.y = 0.42;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const stripe1 = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.142, 0.12, 16), coneStripeMat);
+    stripe1.position.y = 0.54;
+    const stripe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.188, 0.1, 16), coneStripeMat);
+    stripe2.position.y = 0.32;
+    g.add(base, body, stripe1, stripe2);
+    return g;
+  }
+
+  function rotationToCardinalDir(rotY: number): 'north' | 'south' | 'east' | 'west' {
+    const norm = (((Math.round(rotY / (Math.PI / 2)) % 4) + 4) % 4);
+    if (norm === 0) return 'north';
+    if (norm === 1) return 'west';
+    if (norm === 2) return 'south';
+    return 'east';
+  }
+
+  function syncCustomObstacles(obstacles: ArenaObstacle[]) {
+    // Clean up previous custom obstacle meshes
+    for (let i = customObsGroup.children.length - 1; i >= 0; i--) {
+      const ch = customObsGroup.children[i];
+      ch.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.geometry) {
+          obj.geometry.dispose();
+        }
+      });
+      customObsGroup.remove(ch);
+    }
+
+    // Remove previous custom raycasts, colliders, ramps, dynamic cones
+    if (customRaycasts.length > 0) {
+      const rmSet = new Set(customRaycasts);
+      for (let i = raycastTargets.length - 1; i >= 0; i--) {
+        if (rmSet.has(raycastTargets[i])) raycastTargets.splice(i, 1);
+      }
+      customRaycasts.length = 0;
+    }
+    if (customColliderIds.size > 0) {
+      for (let i = colliders.length - 1; i >= 0; i--) {
+        if (customColliderIds.has(colliders[i].id)) colliders.splice(i, 1);
+      }
+      customColliderIds.clear();
+    }
+    if (customRamps.length > 0) {
+      const rmRamps = new Set(customRamps);
+      for (let i = ramps.length - 1; i >= 0; i--) {
+        if (rmRamps.has(ramps[i])) ramps.splice(i, 1);
+      }
+      customRamps.length = 0;
+    }
+    for (let i = dynamicBoxes.length - 1; i >= 0; i--) {
+      if (dynamicBoxes[i].isCustom) dynamicBoxes.splice(i, 1);
+    }
+
+    // Build each user-spawned obstacle
+    for (const obs of obstacles) {
+      const [ox, , oz] = obs.position;
+      const gY = sampleGroundHeight(ox, oz);
+
+      if (obs.kind === 'cone') {
+        const coneGroup = buildTrafficConeMesh();
+        coneGroup.position.set(ox, gY, oz);
+        coneGroup.rotation.y = obs.rotationY;
+        customObsGroup.add(coneGroup);
+        coneGroup.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            raycastTargets.push(obj);
+            customRaycasts.push(obj);
+          }
+        });
+        dynamicBoxes.push({
+          id: obs.id,
+          mesh: coneGroup,
+          x: ox,
+          y: gY,
+          z: oz,
+          vx: 0,
+          vz: 0,
+          vy: 0,
+          yaw: obs.rotationY,
+          yawRate: 0,
+          tiltX: 0,
+          tiltZ: 0,
+          halfSize: 0.28,
+          mass: 0.55,
+          spawnX: ox,
+          spawnZ: oz,
+          spawnYaw: obs.rotationY,
+          isCone: true,
+          isCustom: true,
+          tippedAngle: 0,
+          tipDirX: 0,
+          tipDirZ: 0,
+        });
+      } else if (obs.kind === 'wall') {
+        const isRotated = Math.abs(Math.sin(obs.rotationY)) > 0.7;
+        const w = isRotated ? 0.68 : 3.6;
+        const d = isRotated ? 3.6 : 0.68;
+        const h = 1.35;
+        const wallMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), barrierMat);
+        wallMesh.position.set(ox, h / 2, oz);
+        wallMesh.castShadow = true;
+        wallMesh.receiveShadow = true;
+        const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.22, d + 0.04), hazardMat);
+        band.position.set(ox, 0.34, oz);
+        band.castShadow = true;
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.1, d + 0.08), rampRailMat);
+        cap.position.set(ox, h + 0.04, oz);
+        customObsGroup.add(wallMesh, band, cap);
+        raycastTargets.push(wallMesh, band);
+        customRaycasts.push(wallMesh, band);
+        colliders.push({
+          id: obs.id,
+          minX: ox - w / 2,
+          maxX: ox + w / 2,
+          minY: 0,
+          maxY: h,
+          minZ: oz - d / 2,
+          maxZ: oz + d / 2,
+        });
+        customColliderIds.add(obs.id);
+      } else if (obs.kind === 'ramp') {
+        const dir = rotationToCardinalDir(obs.rotationY);
+        const isEW = dir === 'east' || dir === 'west';
+        const halfW = isEW ? 2.1 : 1.65;
+        const halfL = isEW ? 1.65 : 2.1;
+        const height = 1.05;
+
+        let geo: THREE.ExtrudeGeometry;
+        if (dir === 'north' || dir === 'south') {
+          const shape = new THREE.Shape();
+          if (dir === 'north') {
+            shape.moveTo(-halfL, 0);
+            shape.lineTo(halfL, 0);
+            shape.lineTo(halfL, height);
+          } else {
+            shape.moveTo(-halfL, height);
+            shape.lineTo(-halfL, 0);
+            shape.lineTo(halfL, 0);
+          }
+          shape.closePath();
+          geo = new THREE.ExtrudeGeometry(shape, { depth: halfW * 2, bevelEnabled: false });
+          geo.translate(0, 0, -halfW);
+          geo.rotateY(Math.PI / 2);
+        } else {
+          const shape = new THREE.Shape();
+          if (dir === 'east') {
+            shape.moveTo(-halfW, 0);
+            shape.lineTo(halfW, 0);
+            shape.lineTo(halfW, height);
+          } else {
+            shape.moveTo(-halfW, height);
+            shape.lineTo(-halfW, 0);
+            shape.lineTo(halfW, 0);
+          }
+          shape.closePath();
+          geo = new THREE.ExtrudeGeometry(shape, { depth: halfL * 2, bevelEnabled: false });
+          geo.translate(0, 0, -halfL);
+        }
+        const rampMesh = new THREE.Mesh(geo, customRampMat);
+        rampMesh.position.set(ox, 0, oz);
+        rampMesh.castShadow = true;
+        rampMesh.receiveShadow = true;
+        customObsGroup.add(rampMesh);
+        raycastTargets.push(rampMesh);
+        customRaycasts.push(rampMesh);
+
+        // Edge safety curbs along the sides
+        if (dir === 'north' || dir === 'south') {
+          const railGeo = new THREE.BoxGeometry(0.14, 0.16, halfL * 2);
+          const lRail = new THREE.Mesh(railGeo, rampRailMat);
+          lRail.position.set(ox - halfW + 0.08, height * 0.55 + 0.06, oz);
+          const rRail = new THREE.Mesh(railGeo.clone(), rampRailMat);
+          rRail.position.set(ox + halfW - 0.08, height * 0.55 + 0.06, oz);
+          customObsGroup.add(lRail, rRail);
+        } else {
+          const railGeo = new THREE.BoxGeometry(halfW * 2, 0.16, 0.14);
+          const nRail = new THREE.Mesh(railGeo, rampRailMat);
+          nRail.position.set(ox, height * 0.55 + 0.06, oz - halfL + 0.08);
+          const sRail = new THREE.Mesh(railGeo.clone(), rampRailMat);
+          sRail.position.set(ox, height * 0.55 + 0.06, oz + halfL - 0.08);
+          customObsGroup.add(nRail, sRail);
+        }
+
+        const rampRec: RampSurface = { x: ox, z: oz, halfW, halfL, height, dir };
+        ramps.push(rampRec);
+        customRamps.push(rampRec);
+      }
+    }
+  }
+
+  return {
+    group,
+    raycastTargets,
+    colliders,
+    ramps,
+    dynamicBoxes,
+    arenaHalf,
+    sampleGroundHeight,
+    resetDynamicBoxes,
+    syncCustomObstacles,
+  };
 }
