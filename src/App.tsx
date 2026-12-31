@@ -41,6 +41,8 @@ import { useFirebaseAuth } from './firebase/FirebaseProvider';
 import {
   deleteUserPcbFromCloud,
   listUserPcbs,
+  listUserProjects,
+  saveProjectToCloud,
   saveUserHistoryToCloud,
   saveUserPcbToCloud,
   type SavedRobotProject,
@@ -58,8 +60,10 @@ import {
 import { analyzeRobotAssembly } from './sim/physics';
 import {
   loadLocalUserPcbs,
+  loadLocalWorkspaceSession,
   pushLocalHistory,
   saveLocalUserPcbs,
+  saveLocalWorkspaceSession,
   type BuildHistoryRecord,
 } from './sim/userStorage';
 import type { CustomPcbDesign } from './types/pcb';
@@ -140,21 +144,15 @@ export default function App() {
   const [detectedLanguage, setDetectedLanguage] = useState<'arduino-cpp' | 'hybrid-js'>('arduino-cpp');
   const [codeWarnings, setCodeWarnings] = useState<string[]>([]);
 
-  // Custom PCB Library & active PCB Lab design (isolated per user)
+  // Custom PCB Library & active PCB Lab design (strictly isolated per user — new accounts start empty)
   const [cloudTab, setCloudTab] = useState<WorkspaceModalTab>('saved');
-  const [customBoards, setCustomBoards] = useState<CustomPcbDesign[]>(() => {
-    const saved = loadLocalUserPcbs(null);
-    if (saved.length > 0) return saved;
-    const starter = [
-      createPcbTemplate('motor-shield'),
-      createPcbTemplate('flight-controller'),
-    ];
-    saveLocalUserPcbs(null, starter);
-    return starter;
-  });
-  const [activePcbDesign, setActivePcbDesign] = useState<CustomPcbDesign>(
-    () => customBoards[0] ?? createPcbTemplate('motor-shield')
+  const [customBoards, setCustomBoards] = useState<CustomPcbDesign[]>([]);
+  const [activePcbDesign, setActivePcbDesign] = useState<CustomPcbDesign>(() =>
+    createPcbTemplate('blank')
   );
+  const [accountSyncReady, setAccountSyncReady] = useState(false);
+  const prevUidRef = useRef<string | null>(null);
+  const lastAutosaveSigRef = useRef<string>('');
 
   // Interaction & simulation mode state
   const [mode, setMode] = useState<AppMode>('build');
@@ -330,36 +328,188 @@ export default function App() {
     exportCombinedRunCsv(telemetryHistoryRef.current, serialLogs, projectName);
   }, [serialLogs, projectName]);
 
-  // Sync per-user Custom PCBs whenever the signed-in account changes
+  // Strict per-user account isolation: on sign-in, sign-out, or account switch,
+  // clear the previous user's state and load ONLY the active user's own data (or empty default storage).
   useEffect(() => {
     const uid = user?.uid ?? null;
+    const prevUid = prevUidRef.current;
+    prevUidRef.current = uid;
+    setAccountSyncReady(false);
+
+    // Sign-out (prevUid existed, now null): reset back to clean empty default storage so next user can't see previous work
+    if (!uid) {
+      setCustomBoards([]);
+      setActivePcbDesign(createPcbTemplate('blank'));
+      if (prevUid) {
+        const blank = getPresetData('blank');
+        setProjectId(null);
+        setProjectName(blank.name);
+        setPresetType(blank.presetType);
+        setParts([]);
+        setWires([]);
+        setBoardCodes({});
+        setActiveMcuId(null);
+        setCode(blank.code);
+        setSelectedPartId(null);
+        setPendingPin(null);
+        setSerialLogs([]);
+        lastAutosaveSigRef.current = '';
+        setResetNonce((n) => n + 1);
+        setFrameNonce((n) => n + 1);
+      }
+      setAccountSyncReady(true);
+      return;
+    }
+
+    // Signed-in user: load ONLY this user's own PCBs & latest workspace session (empty if brand-new account!)
     const localBoards = loadLocalUserPcbs(uid);
-    const starterBoards =
-      localBoards.length > 0
-        ? localBoards
-        : [createPcbTemplate('motor-shield'), createPcbTemplate('flight-controller')];
-    setCustomBoards(starterBoards);
-    setActivePcbDesign(starterBoards[0]);
-    if (!uid) return;
+    setCustomBoards(localBoards);
+    setActivePcbDesign(localBoards[0] ?? createPcbTemplate('blank'));
+
+    const localSession = loadLocalWorkspaceSession(uid);
+    if (localSession) {
+      const firstMcu = localSession.parts.find((p) => isMcuType(p.type));
+      setProjectId(localSession.projectId);
+      setProjectName(localSession.projectName);
+      setPresetType(localSession.presetType);
+      setParts(localSession.parts);
+      setWires(localSession.wires);
+      setBoardCodes(localSession.boardCodes || {});
+      setActiveMcuId(firstMcu?.id ?? null);
+      setCode(localSession.code);
+      setSelectedPartId(null);
+      setPendingPin(null);
+      lastAutosaveSigRef.current = JSON.stringify({
+        n: localSession.projectName,
+        pt: localSession.presetType,
+        p: localSession.parts.map((x) => [x.id, x.type, x.position, x.rotationY, x.customBoardId]),
+        w: localSession.wires.map((x) => [x.fromPartId, x.fromPinId, x.toPartId, x.toPinId]),
+        c: localSession.code,
+        bc: localSession.boardCodes || {},
+      });
+    } else {
+      // Brand-new account with nothing saved yet -> clean blank default storage!
+      const blank = getPresetData('blank');
+      setProjectId(null);
+      setProjectName(blank.name);
+      setPresetType('custom');
+      setParts([]);
+      setWires([]);
+      setBoardCodes({});
+      setActiveMcuId(null);
+      setCode(blank.code);
+      setSelectedPartId(null);
+      setPendingPin(null);
+      setSerialLogs([]);
+      lastAutosaveSigRef.current = '';
+    }
+
     let cancelled = false;
-    listUserPcbs()
-      .then((cloudBoards) => {
-        if (cancelled || cloudBoards.length === 0) return;
+    Promise.all([
+      listUserPcbs().catch(() => [] as CustomPcbDesign[]),
+      listUserProjects().catch(() => [] as SavedRobotProject[]),
+    ])
+      .then(([cloudBoards, cloudProjects]) => {
+        if (cancelled) return;
         const mergedMap = new Map<string, CustomPcbDesign>();
         localBoards.forEach((b) => mergedMap.set(b.id, b));
         cloudBoards.forEach((b) => mergedMap.set(b.id, b));
         const merged = Array.from(mergedMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
         saveLocalUserPcbs(uid, merged);
         setCustomBoards(merged);
-        setActivePcbDesign((cur) => mergedMap.get(cur.id) ?? merged[0]);
+        setActivePcbDesign(merged[0] ?? createPcbTemplate('blank'));
+
+        // If user had no local session on this device, restore their latest cloud saved build (if any)
+        if (!localSession && cloudProjects.length > 0) {
+          const latest = cloudProjects[0];
+          const firstMcu = latest.components.find((p) => isMcuType(p.type));
+          const nextBc =
+            latest.boardCodes && Object.keys(latest.boardCodes).length > 0
+              ? latest.boardCodes
+              : firstMcu
+              ? { [firstMcu.id]: latest.code }
+              : {};
+          setProjectId(latest.id);
+          setProjectName(latest.name);
+          setPresetType(latest.presetType);
+          setParts(latest.components);
+          setWires(latest.wires);
+          setBoardCodes(nextBc);
+          setActiveMcuId(firstMcu?.id ?? null);
+          setCode(firstMcu ? nextBc[firstMcu.id] ?? latest.code : latest.code);
+          lastAutosaveSigRef.current = JSON.stringify({
+            n: latest.name,
+            pt: latest.presetType,
+            p: latest.components.map((x) => [x.id, x.type, x.position, x.rotationY, x.customBoardId]),
+            w: latest.wires.map((x) => [x.fromPartId, x.fromPinId, x.toPartId, x.toPinId]),
+            c: firstMcu ? nextBc[firstMcu.id] ?? latest.code : latest.code,
+            bc: nextBc,
+          });
+        }
       })
-      .catch(() => {
-        // Keep local scoped PCBs if cloud rules are not deployed yet
+      .finally(() => {
+        if (!cancelled) setAccountSyncReady(true);
       });
+
     return () => {
       cancelled = true;
     };
   }, [user?.uid]);
+
+  // Automatic debounced save to signed-in user's account (local immediately + cloud after 4.5s idle, skipping no-op writes)
+  useEffect(() => {
+    const uid = user?.uid ?? null;
+    if (!uid || !accountSyncReady) return;
+    if (parts.length === 0 && wires.length === 0 && !projectId) return;
+
+    const sig = JSON.stringify({
+      n: projectName,
+      pt: presetType,
+      p: parts.map((x) => [x.id, x.type, x.position, x.rotationY, x.customBoardId]),
+      w: wires.map((x) => [x.fromPartId, x.fromPinId, x.toPartId, x.toPinId]),
+      c: code,
+      bc: boardCodes,
+    });
+    if (sig === lastAutosaveSigRef.current) return;
+
+    const localTimer = window.setTimeout(() => {
+      saveLocalWorkspaceSession(uid, {
+        projectId,
+        projectName,
+        presetType,
+        parts,
+        wires,
+        code,
+        boardCodes,
+        updatedAtMs: Date.now(),
+      });
+    }, 600);
+
+    const cloudTimer = window.setTimeout(() => {
+      lastAutosaveSigRef.current = sig;
+      const targetId = projectId ?? `autosave_${uid.slice(0, 24)}`;
+      saveProjectToCloud({
+        id: targetId,
+        name: projectName,
+        presetType,
+        code,
+        boardCodes,
+        components: parts,
+        wires,
+      })
+        .then((savedId) => {
+          if (!projectId) setProjectId(savedId);
+        })
+        .catch(() => {
+          // Local scoped session is already saved; cloud sync retries on next edit
+        });
+    }, 4500);
+
+    return () => {
+      window.clearTimeout(localTimer);
+      window.clearTimeout(cloudTimer);
+    };
+  }, [user?.uid, accountSyncReady, projectId, projectName, presetType, parts, wires, code, boardCodes]);
 
   const recordHistorySnapshot = useCallback(
     (

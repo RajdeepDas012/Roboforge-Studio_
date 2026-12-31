@@ -704,5 +704,131 @@ export function PartThumbnail({ type }: { type: PartType }) {
           <line x1="30" y1="26" x2="36" y2="30" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
         </svg>
       );
+    case 'dso-scope':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="4" y="10" width="32" height="22" rx="2" fill="#dbe2ea" stroke="#475569" strokeWidth="1.2" />
+          <rect x="7" y="13" width="18" height="14" rx="1" fill="#071018" />
+          <polyline points="8,21 11,21 11,16 15,16 15,21 19,21 19,16 23,16 23,21" fill="none" stroke="#f59e0b" strokeWidth="1.4" />
+          <circle cx="30" cy="17" r="2.2" fill="#e87d2a" />
+          <circle cx="30" cy="24" r="2.2" fill="#334155" />
+          <circle cx="28" cy="29" r="1.4" fill="#94a3b8" />
+          <circle cx="33" cy="29" r="1.4" fill="#94a3b8" />
+        </svg>
+      );
+    case 'cro-scope':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="4" y="9" width="32" height="23" rx="2" fill="#cbd2d9" stroke="#334155" strokeWidth="1.2" />
+          <rect x="7" y="12" width="17" height="15" rx="2" fill="#061a12" />
+          <path d="M8 20 Q11.5 13 15.5 20 T23 20" fill="none" stroke="#4ade80" strokeWidth="1.6" />
+          <circle cx="30" cy="16" r="2.5" fill="#1e293b" />
+          <circle cx="30" cy="24" r="2.5" fill="#64748b" />
+        </svg>
+      );
+    case 'multimeter-dmm':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="11" y="4" width="18" height="32" rx="3" fill="#f0b429" stroke="#181c22" strokeWidth="1.2" />
+          <rect x="14" y="7" width="12" height="8" rx="1" fill="#9aa889" />
+          <circle cx="20" cy="23" r="5" fill="#334155" />
+          <line x1="20" y1="19" x2="23" y2="26" stroke="#f59e0b" strokeWidth="1.8" />
+          <circle cx="15" cy="32" r="1.6" fill="#ef4444" />
+          <circle cx="20" cy="32" r="1.6" fill="#111827" />
+          <circle cx="25" cy="32" r="1.6" fill="#f59e0b" />
+        </svg>
+      );
+    case 'function-generator':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="4" y="12" width="32" height="17" rx="2" fill="#d0d7de" stroke="#475569" strokeWidth="1.2" />
+          <rect x="7" y="15" width="17" height="8" rx="1" fill="#07141f" />
+          <text x="8.5" y="21" fontSize="5" fill="#38bdf8" fontFamily="monospace">1.0kHz</text>
+          <circle cx="30" cy="19" r="3.2" fill="#64748b" />
+          <circle cx="12" cy="26" r="1.5" fill="#d9b54c" />
+          <circle cx="19" cy="26" r="1.5" fill="#d9b54c" />
+        </svg>
+      );
+    case 'signal-generator':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="5" y="13" width="30" height="15" rx="2" fill="#1e242c" stroke="#475569" strokeWidth="1.2" />
+          <rect x="8" y="16" width="16" height="6" rx="1" fill="#0f0a1f" />
+          <line x1="9" y1="19" x2="22" y2="19" stroke="#c084fc" strokeWidth="1.5" />
+          <circle cx="29" cy="20" r="3" fill="#94a3b8" />
+        </svg>
+      );
+    case 'bench-psu':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="7" y="8" width="26" height="25" rx="2" fill="#e2e8f0" stroke="#475569" strokeWidth="1.2" />
+          <rect x="11" y="11" width="18" height="9" rx="1" fill="#0c0d10" />
+          <line x1="13" y1="14" x2="24" y2="14" stroke="#ef4444" strokeWidth="1.8" />
+          <line x1="13" y1="18" x2="21" y2="18" stroke="#4ade80" strokeWidth="1.8" />
+          <circle cx="14" cy="24" r="2.2" fill="#1e293b" />
+          <circle cx="26" cy="24" r="2.2" fill="#1e293b" />
+          <circle cx="14" cy="30" r="1.5" fill="#ef4444" />
+          <circle cx="20" cy="30" r="1.5" fill="#16a34a" />
+          <circle cx="26" cy="30" r="1.5" fill="#111827" />
+        </svg>
+      );
+    case 'transformer-ac':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="7" y="10" width="26" height="20" rx="1" fill="#475569" stroke="#1e293b" strokeWidth="1.2" />
+          <rect x="14" y="8" width="12" height="24" rx="1" fill="#b87333" stroke="#f0b429" strokeWidth="1.2" />
+          <rect x="6" y="29" width="28" height="4" rx="1" fill="#94a3b8" />
+        </svg>
+      );
+    case 'power-line-panel':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="4" y="11" width="32" height="19" rx="2" fill="#334155" stroke="#1e293b" strokeWidth="1.2" />
+          <rect x="5" y="12" width="30" height="4" fill="#f0b429" />
+          <rect x="8" y="18" width="6" height="8" rx="1" fill="#0f172a" />
+          <rect x="10" y="20" width="2" height="3" fill="#ef4444" />
+          <rect x="20" y="19" width="12" height="2.4" rx="1" fill="#eef2f6" />
+          <rect x="20" y="24" width="12" height="2.4" rx="1" fill="#eef2f6" />
+        </svg>
+      );
+    case 'variac-autotransformer':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <circle cx="20" cy="21" r="12" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.4" />
+          <circle cx="20" cy="21" r="8" fill="none" stroke="#b87333" strokeWidth="3" />
+          <circle cx="20" cy="21" r="4" fill="#0f172a" />
+          <line x1="20" y1="21" x2="25" y2="16" stroke="#e87d2a" strokeWidth="1.8" />
+        </svg>
+      );
+    case 'logic-analyzer':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="8" y="13" width="24" height="14" rx="2" fill="#94a3b8" stroke="#334155" strokeWidth="1.2" />
+          <line x1="12" y1="18" x2="28" y2="18" stroke="#22c55e" strokeWidth="2" />
+          <line x1="13" y1="27" x2="13" y2="33" stroke="#f59e0b" strokeWidth="2" />
+          <line x1="18" y1="27" x2="18" y2="33" stroke="#06b6d4" strokeWidth="2" />
+          <line x1="23" y1="27" x2="23" y2="33" stroke="#a855f7" strokeWidth="2" />
+          <line x1="28" y1="27" x2="28" y2="33" stroke="#1e293b" strokeWidth="2" />
+        </svg>
+      );
+    case 'lcr-meter':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="11" y="5" width="18" height="30" rx="3" fill="#1e3a5f" stroke="#60a5fa" strokeWidth="1.2" />
+          <rect x="14" y="8" width="12" height="8" rx="1" fill="#93c5fd" />
+          <circle cx="15" cy="30" r="1.8" fill="#ef4444" />
+          <circle cx="20" cy="30" r="1.8" fill="#3b82f6" />
+          <circle cx="25" cy="30" r="1.8" fill="#111827" />
+        </svg>
+      );
+    case 'gyro-compass-bench':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="10" y="31" width="20" height="4" rx="1" fill="#334155" />
+          <circle cx="20" cy="18" r="11" fill="none" stroke="#c89d46" strokeWidth="1.8" />
+          <ellipse cx="20" cy="18" rx="5.5" ry="11" fill="none" stroke="#cbd5e1" strokeWidth="1.4" />
+          <circle cx="20" cy="18" r="3.5" fill="#e87d2a" />
+        </svg>
+      );
   }
 }

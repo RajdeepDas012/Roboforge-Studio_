@@ -11,6 +11,7 @@ export const CATEGORY_LABELS: Record<PartCategory, string> = {
   drivers: 'Drivers & Boards',
   power: 'Power Sources',
   chassis: 'Chassis & Mechanical',
+  lab: 'Lab Instruments',
 };
 
 export const MCU_TYPES: McuPartType[] = [

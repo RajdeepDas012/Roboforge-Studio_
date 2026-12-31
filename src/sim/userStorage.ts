@@ -12,6 +12,17 @@ export interface LocalSavedBuild {
   updatedAtMs: number;
 }
 
+export interface UserWorkspaceSession {
+  projectId: string | null;
+  projectName: string;
+  presetType: 'car' | 'drone' | 'custom';
+  parts: PlacedPart[];
+  wires: WireConnection[];
+  code: string;
+  boardCodes: Record<string, string>;
+  updatedAtMs: number;
+}
+
 export interface BuildHistoryRecord {
   id: string;
   kind: 'build' | 'pcb';
@@ -139,16 +150,7 @@ export function clearLocalHistory(uid: string | null | undefined): void {
 export function loadLocalUserPcbs(uid: string | null | undefined): CustomPcbDesign[] {
   const key = `roboforge_pcbs_${safeScope(uid)}`;
   const scoped = readJson<CustomPcbDesign[]>(key, []);
-  if (Array.isArray(scoped) && scoped.length > 0) return scoped;
-  // One-time migration for guest from legacy shared key
-  if (!uid) {
-    const legacy = readJson<CustomPcbDesign[]>('roboforge_custom_pcbs_v1', []);
-    if (Array.isArray(legacy) && legacy.length > 0) {
-      writeJson(key, legacy.slice(0, MAX_LOCAL_PCBS));
-      return legacy.slice(0, MAX_LOCAL_PCBS);
-    }
-  }
-  return [];
+  return Array.isArray(scoped) ? scoped.slice(0, MAX_LOCAL_PCBS) : [];
 }
 
 export function saveLocalUserPcbs(
@@ -157,6 +159,25 @@ export function saveLocalUserPcbs(
 ): void {
   const key = `roboforge_pcbs_${safeScope(uid)}`;
   writeJson(key, boards.slice(0, MAX_LOCAL_PCBS));
+}
+
+export function loadLocalWorkspaceSession(
+  uid: string | null | undefined
+): UserWorkspaceSession | null {
+  if (!uid) return null;
+  const key = `roboforge_session_${safeScope(uid)}`;
+  const data = readJson<UserWorkspaceSession | null>(key, null);
+  if (!data || !Array.isArray(data.parts) || !Array.isArray(data.wires)) return null;
+  return data;
+}
+
+export function saveLocalWorkspaceSession(
+  uid: string | null | undefined,
+  session: UserWorkspaceSession
+): void {
+  if (!uid) return;
+  const key = `roboforge_session_${safeScope(uid)}`;
+  writeJson(key, session);
 }
 
 export function formatRelativeTime(ms: number): string {

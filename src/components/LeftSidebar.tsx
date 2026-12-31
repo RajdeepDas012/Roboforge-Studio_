@@ -31,6 +31,7 @@ const CATEGORIES: PartCategory[] = [
   'drivers',
   'power',
   'chassis',
+  'lab',
 ];
 
 export function LeftSidebar({
@@ -60,6 +61,7 @@ export function LeftSidebar({
     drivers: false,
     power: true,
     chassis: true,
+    lab: true,
   });
 
   const normalizedQuery = searchQuery.trim().toLowerCase();

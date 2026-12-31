@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { PART_CATALOG, isMcuType } from '../sim/catalog';
 import { AnalyticsTab } from './AnalyticsTab';
+import { OscilloscopePanel } from './OscilloscopePanel';
 import type { CustomPcbDesign } from '../types/pcb';
 import type {
   AppMode,
@@ -590,6 +591,9 @@ export function RightSidebar({
               </div>
             )}
           </div>
+
+          {/* Real-Time Dual-Channel Digital Oscilloscope (DSO / CRO) */}
+          <OscilloscopePanel mode={mode} telemetry={telemetry} />
 
           {/* Post-Run Engineering CSV Export Bar */}
           <div className="px-3 py-2 border-b border-[#2a323e] bg-[#161b22] flex items-center justify-between gap-2">

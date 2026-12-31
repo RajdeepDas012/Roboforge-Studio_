@@ -1130,6 +1130,388 @@ export function createExtraPartMesh(
       break;
     }
 
+    // ================= LAB INSTRUMENTS & TEST EQUIPMENT =================
+    case 'dso-scope': {
+      const makeDsoTex = () => {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 160;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#071018';
+        ctx.fillRect(0, 0, 256, 160);
+        ctx.strokeStyle = 'rgba(148,163,184,0.22)';
+        ctx.lineWidth = 1;
+        for (let x = 16; x < 256; x += 32) { ctx.beginPath(); ctx.moveTo(x, 12); ctx.lineTo(x, 144); ctx.stroke(); }
+        for (let y = 12; y <= 144; y += 22) { ctx.beginPath(); ctx.moveTo(16, y); ctx.lineTo(240, y); ctx.stroke(); }
+        // CH1 Amber PWM square wave
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let x = 16; x <= 240; x += 2) {
+          const p = ((x - 16) % 48) / 48;
+          const y = p < 0.6 ? 34 : 74;
+          if (x === 16) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        // CH2 Cyan sine echo
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let x = 16; x <= 240; x += 2) {
+          const y = 112 + Math.sin((x - 16) * 0.085) * 20;
+          if (x === 16) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = 'bold 10px monospace';
+        ctx.fillText('CH1 2V/div  60% PWM', 18, 155);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillText('CH2 1V', 185, 155);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.54, 0.4), new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.42, metalness: 0.1 }));
+      body.position.y = 0.28;
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.38, 0.03), darkMat);
+      bezel.position.set(-0.16, 0.31, 0.195);
+      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.49, 0.31), new THREE.MeshStandardMaterial({ map: makeDsoTex(), emissive: 0x102a42, emissiveIntensity: 0.55, roughness: 0.18 }));
+      screen.position.set(-0.16, 0.31, 0.212);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.46, 0.025), new THREE.MeshStandardMaterial({ color: 0x262f3b, roughness: 0.45 }));
+      panel.position.set(0.28, 0.28, 0.195);
+      group.add(body, bezel, screen, panel);
+      // Knobs + BNC connectors
+      for (let i = 0; i < 4; i++) {
+        const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.038, 0.032, 16), i === 0 ? amberMat : steelMat);
+        knob.rotation.x = Math.PI / 2;
+        knob.position.set(0.2 + (i % 2) * 0.14, 0.38 - Math.floor(i / 2) * 0.12, 0.215);
+        group.add(knob);
+      }
+      for (const bx of [0.08, 0.2, 0.32, 0.41]) {
+        const bnc = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 12), steelMat);
+        bnc.rotation.x = Math.PI / 2;
+        bnc.position.set(bx, 0.11, 0.22);
+        group.add(bnc);
+      }
+      // Top carry handle
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.026, 0.045), darkMat);
+      handle.position.set(0, 0.565, 0);
+      group.add(handle);
+      break;
+    }
+
+    case 'cro-scope': {
+      const makeCroTex = () => {
+        const c = document.createElement('canvas');
+        c.width = 200;
+        c.height = 160;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#061a12';
+        ctx.fillRect(0, 0, 200, 160);
+        ctx.strokeStyle = 'rgba(74,222,128,0.28)';
+        for (let x = 10; x < 200; x += 22) { ctx.beginPath(); ctx.moveTo(x, 10); ctx.lineTo(x, 150); ctx.stroke(); }
+        for (let y = 10; y <= 150; y += 20) { ctx.beginPath(); ctx.moveTo(10, y); ctx.lineTo(190, y); ctx.stroke(); }
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let x = 10; x <= 190; x += 2) {
+          const y = 80 + Math.sin((x - 10) * 0.09) * 40;
+          if (x === 10) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.56, 0.7), new THREE.MeshStandardMaterial({ color: 0x52606d, roughness: 0.55, metalness: 0.25 }));
+      cabinet.position.y = 0.29;
+      const front = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.5, 0.03), new THREE.MeshStandardMaterial({ color: 0xcbd2d9, roughness: 0.45 }));
+      front.position.set(0, 0.29, 0.345);
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.38, 0.07), darkMat);
+      hood.position.set(-0.18, 0.32, 0.365);
+      const crt = new THREE.Mesh(new THREE.PlaneGeometry(0.39, 0.31), new THREE.MeshStandardMaterial({ map: makeCroTex(), emissive: 0x166534, emissiveIntensity: 0.7, roughness: 0.14 }));
+      crt.position.set(-0.18, 0.32, 0.402);
+      group.add(cabinet, front, hood, crt);
+      for (let r = 0; r < 2; r++) {
+        for (let col = 0; col < 3; col++) {
+          const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.035, 16), col === 0 ? darkMat : steelMat);
+          dial.rotation.x = Math.PI / 2;
+          dial.position.set(0.14 + col * 0.115, 0.41 - r * 0.15, 0.375);
+          group.add(dial);
+        }
+      }
+      for (const bx of [0.08, 0.22, 0.35]) {
+        const bnc = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 12), brassMat);
+        bnc.rotation.x = Math.PI / 2;
+        bnc.position.set(bx, 0.11, 0.375);
+        group.add(bnc);
+      }
+      break;
+    }
+
+    case 'multimeter-dmm': {
+      const makeDmmTex = () => {
+        const c = document.createElement('canvas');
+        c.width = 160;
+        c.height = 96;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#9aa889';
+        ctx.fillRect(0, 0, 160, 96);
+        ctx.fillStyle = '#141a10';
+        ctx.font = 'bold 42px monospace';
+        ctx.fillText('5.02V', 14, 62);
+        ctx.font = 'bold 14px monospace';
+        ctx.fillText('DC AUTO  TRUE-RMS', 12, 84);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      const holster = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.56), spotYellowMat);
+      holster.position.y = 0.07;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.5), darkMat);
+      body.position.y = 0.095;
+      const lcd = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.14), new THREE.MeshStandardMaterial({ map: makeDmmTex(), roughness: 0.25 }));
+      lcd.rotation.x = -Math.PI / 2;
+      lcd.position.set(0, 0.158, -0.14);
+      const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.1, 0.028, 24), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4 }));
+      dial.position.set(0, 0.165, 0.06);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.02, 0.16), amberMat);
+      bar.position.set(0, 0.185, 0.06);
+      bar.rotation.y = 0.45;
+      group.add(holster, body, lcd, dial, bar);
+      const jackColors = [0xf59e0b, 0x111827, 0xef4444];
+      [-0.1, 0, 0.1].forEach((jx, idx) => {
+        const jack = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.025, 14), new THREE.MeshStandardMaterial({ color: jackColors[idx], roughness: 0.4 }));
+        jack.position.set(jx, 0.158, 0.23);
+        group.add(jack);
+      });
+      break;
+    }
+
+    case 'function-generator': {
+      const makeFgTex = () => {
+        const c = document.createElement('canvas');
+        c.width = 240;
+        c.height = 80;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#07141f';
+        ctx.fillRect(0, 0, 240, 80);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 34px monospace';
+        ctx.fillText('1.000 kHz', 14, 48);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = 'bold 13px monospace';
+        ctx.fillText('SINE  5.0 Vpp  50% DUTY', 14, 70);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.32, 0.48), new THREE.MeshStandardMaterial({ color: 0xd0d7de, roughness: 0.45, metalness: 0.15 }));
+      body.position.y = 0.16;
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.15), new THREE.MeshStandardMaterial({ map: makeFgTex(), emissive: 0x0c4a6e, emissiveIntensity: 0.55 }));
+      scr.position.set(-0.14, 0.21, 0.242);
+      const bigDial = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.065, 0.036, 20), steelMat);
+      bigDial.rotation.x = Math.PI / 2;
+      bigDial.position.set(0.24, 0.21, 0.258);
+      group.add(body, scr, bigDial);
+      for (const bx of [0.11, 0.22, 0.33]) {
+        const bnc = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.036, 12), brassMat);
+        bnc.rotation.x = Math.PI / 2;
+        bnc.position.set(bx, 0.1, 0.255);
+        group.add(bnc);
+      }
+      break;
+    }
+
+    case 'signal-generator': {
+      const makeSgTex = () => {
+        const c = document.createElement('canvas');
+        c.width = 200;
+        c.height = 72;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#0f0a1f';
+        ctx.fillRect(0, 0, 200, 72);
+        ctx.fillStyle = '#c084fc';
+        ctx.font = 'bold 26px monospace';
+        ctx.fillText('42.50 MHz', 14, 38);
+        ctx.fillStyle = '#4ade80';
+        ctx.font = 'bold 12px monospace';
+        ctx.fillText('PULSE 50%  +10 dBm', 14, 60);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.26, 0.42), darkMat);
+      body.position.y = 0.13;
+      const oled = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.12), new THREE.MeshStandardMaterial({ map: makeSgTex(), emissive: 0x3b0764, emissiveIntensity: 0.6 }));
+      oled.position.set(-0.08, 0.17, 0.212);
+      const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.045, 0.032, 16), steelMat);
+      knob.rotation.x = Math.PI / 2;
+      knob.position.set(0.2, 0.16, 0.225);
+      group.add(body, oled, knob);
+      for (const bx of [-0.08, 0.05, 0.18]) {
+        const bnc = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.034, 12), brassMat);
+        bnc.rotation.x = Math.PI / 2;
+        bnc.position.set(bx, 0.075, 0.225);
+        group.add(bnc);
+      }
+      break;
+    }
+
+    case 'bench-psu': {
+      const makePsuTex = () => {
+        const c = document.createElement('canvas');
+        c.width = 200;
+        c.height = 100;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = '#0c0d10';
+        ctx.fillRect(0, 0, 200, 100);
+        ctx.fillStyle = '#ef4444';
+        ctx.font = 'bold 34px monospace';
+        ctx.fillText('12.00 V', 18, 42);
+        ctx.fillStyle = '#4ade80';
+        ctx.fillText('0.85 A', 18, 86);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.46, 0.54), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42, metalness: 0.12 }));
+      body.position.y = 0.23;
+      const meter = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.18), new THREE.MeshStandardMaterial({ map: makePsuTex(), emissive: 0x3f0a0a, emissiveIntensity: 0.45 }));
+      meter.position.set(0, 0.34, 0.272);
+      group.add(body, meter);
+      for (const kx of [-0.14, 0.14]) {
+        const k = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.036, 18), darkMat);
+        k.rotation.x = Math.PI / 2;
+        k.position.set(kx, 0.19, 0.286);
+        group.add(k);
+      }
+      const postColors = [0xef4444, 0x16a34a, 0x111827];
+      [-0.16, 0, 0.16].forEach((px, i) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.048, 12), new THREE.MeshStandardMaterial({ color: postColors[i], roughness: 0.35 }));
+        post.rotation.x = Math.PI / 2;
+        post.position.set(px, 0.09, 0.292);
+        group.add(post);
+      });
+      break;
+    }
+
+    case 'transformer-ac': {
+      // Laminated silicon-steel EI core
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.035, 0.36), steelMat);
+      base.position.y = 0.018;
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.22), new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.82, roughness: 0.38 }));
+      core.position.y = 0.205;
+      // Dual copper enameled winding bobbins
+      const coilL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.36), copperMat);
+      coilL.position.set(-0.02, 0.205, 0);
+      const wrap = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.37), spotYellowMat);
+      wrap.position.set(-0.02, 0.205, 0);
+      const stripFront = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 0.05), darkMat);
+      stripFront.position.set(0, 0.055, 0.21);
+      const stripBack = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 0.05), darkMat);
+      stripBack.position.set(0, 0.055, -0.21);
+      group.add(base, core, coilL, wrap, stripFront, stripBack);
+      for (const tx of [-0.16, 0, 0.16]) {
+        const scr = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 10), brassMat);
+        scr.position.set(tx, 0.09, 0.21);
+        group.add(scr);
+      }
+      break;
+    }
+
+    case 'power-line-panel': {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.32, 0.34), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.55, roughness: 0.42 }));
+      box.position.y = 0.16;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.055, 0.018), spotYellowMat);
+      stripe.position.set(0, 0.27, 0.172);
+      const breaker = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.05), darkMat);
+      breaker.position.set(-0.24, 0.16, 0.185);
+      const toggle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.06, 0.045), new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 }));
+      toggle.position.set(-0.24, 0.18, 0.22);
+      group.add(box, stripe, breaker, toggle);
+      // 3 ceramic fuse tubes & bus terminals
+      for (let i = 0; i < 3; i++) {
+        const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.14, 12), whitePlasticMat);
+        fuse.rotation.z = Math.PI / 2;
+        fuse.position.set(0.14, 0.22 - i * 0.068, 0.185);
+        group.add(fuse);
+      }
+      const termColors = [0xdc2626, 0x3b82f6, 0x16a34a];
+      [-0.24, 0, 0.24].forEach((tx, idx) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.04, 12), new THREE.MeshStandardMaterial({ color: termColors[idx] }));
+        post.rotation.x = Math.PI / 2;
+        post.position.set(tx, 0.06, 0.188);
+        group.add(post);
+      });
+      break;
+    }
+
+    case 'variac-autotransformer': {
+      const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.36, 24), new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.72, roughness: 0.38 }));
+      cage.position.y = 0.18;
+      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.06, 12, 24), copperMat);
+      coil.rotation.x = Math.PI / 2;
+      coil.position.y = 0.24;
+      const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.26, 0.04, 24), steelMat);
+      topCap.position.y = 0.37;
+      const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.125, 0.08, 24), darkMat);
+      knob.position.y = 0.43;
+      const dial = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.04), whitePlasticMat);
+      dial.position.set(0, 0.24, 0.27);
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.46), darkMat);
+      foot.position.y = 0.02;
+      group.add(foot, cage, coil, topCap, knob, dial);
+      break;
+    }
+
+    case 'logic-analyzer': {
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.075, 0.22), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.24 }));
+      pod.position.y = 0.04;
+      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.032, 0.06), steelMat);
+      usb.position.set(0, 0.038, -0.125);
+      const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.012, 0.018), new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.2 }));
+      ledBar.position.set(0, 0.08, 0.04);
+      group.add(pod, usb, ledBar);
+      addHeaderStrip(group, 4, 0, 0.038, 0.12, 0.068, 'x');
+      break;
+    }
+
+    case 'lcr-meter': {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.13, 0.54), new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.45 }));
+      body.position.y = 0.068;
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.15), new THREE.MeshStandardMaterial({ color: 0x93c5fd, emissive: 0x1e40af, emissiveIntensity: 0.35 }));
+      scr.rotation.x = -Math.PI / 2;
+      scr.position.set(0, 0.136, -0.13);
+      group.add(body, scr);
+      for (const lx of [-0.1, 0, 0.1]) {
+        const jack = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.025, 12), lx === 0 ? pcbBlue : lx < 0 ? new THREE.MeshStandardMaterial({ color: 0xef4444 }) : darkMat);
+        jack.position.set(lx, 0.14, 0.21);
+        group.add(jack);
+      }
+      break;
+    }
+
+    case 'gyro-compass-bench': {
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.27, 0.055, 28), darkMat);
+      base.position.y = 0.028;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.035, 0.16, 16), brassMat);
+      post.position.y = 0.12;
+      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.016, 12, 32), brassMat);
+      outerRing.position.y = 0.34;
+      const midRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.014, 12, 28), steelMat);
+      midRing.position.y = 0.34;
+      midRing.rotation.y = Math.PI / 2;
+      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.012, 12, 24), brassMat);
+      innerRing.position.y = 0.34;
+      innerRing.rotation.x = Math.PI / 2;
+      const rotor = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.032, 20), amberMat);
+      rotor.position.y = 0.34;
+      group.add(base, post, outerRing, midRing, innerRing, rotor);
+      addHeaderStrip(group, 4, 0, 0.04, 0.22, 0.09, 'x');
+      break;
+    }
+
     default: {
       const fallback = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.24), pcbBlue);
       fallback.position.y = 0.06;

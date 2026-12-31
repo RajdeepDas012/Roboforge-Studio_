@@ -79,6 +79,19 @@ export const PART_MASS_KG: Record<PartType, number> = {
   'ball-caster': 0.055,
   'standoff-kit': 0.025,
   'mecanum-wheel': 0.22,
+  // Lab Instruments & Test Equipment
+  'dso-scope': 2.6,
+  'cro-scope': 5.8,
+  'multimeter-dmm': 0.38,
+  'function-generator': 1.9,
+  'signal-generator': 1.4,
+  'bench-psu': 3.4,
+  'transformer-ac': 1.25,
+  'power-line-panel': 0.95,
+  'variac-autotransformer': 4.1,
+  'logic-analyzer': 0.14,
+  'lcr-meter': 0.42,
+  'gyro-compass-bench': 0.52,
   // Custom PCB
   'custom-pcb': 0.065,
 };

@@ -6,7 +6,8 @@ export type PartCategory =
   | 'electronics'
   | 'drivers'
   | 'power'
-  | 'chassis';
+  | 'chassis'
+  | 'lab';
 
 export type PartType =
   // Microcontrollers (9)
@@ -86,6 +87,19 @@ export type PartType =
   | 'ball-caster'
   | 'standoff-kit'
   | 'mecanum-wheel'
+  // Lab Instruments & Test Equipment (12)
+  | 'dso-scope'
+  | 'cro-scope'
+  | 'multimeter-dmm'
+  | 'function-generator'
+  | 'signal-generator'
+  | 'bench-psu'
+  | 'transformer-ac'
+  | 'power-line-panel'
+  | 'variac-autotransformer'
+  | 'logic-analyzer'
+  | 'lcr-meter'
+  | 'gyro-compass-bench'
   // User-created custom PCBs
   | 'custom-pcb';
 
