@@ -20,6 +20,12 @@ export interface PinBridgeSnapshot {
   lastDelayMs: number;
 }
 
+export interface CommBusAPI {
+  send: (channel: string, payload: unknown) => void;
+  read: (channel: string) => string;
+  available?: (channel: string) => number;
+}
+
 export interface CompiledRobotProgram {
   setup: () => void;
   loop: (dt: number) => void;
@@ -146,6 +152,8 @@ export function compileRobotCode(
     wires?: WireConnection[];
     mcuPartId?: string | null;
     robotKind?: 'car' | 'drone';
+    commBus?: CommBusAPI;
+    boardLabel?: string;
   }
 ): CompiledRobotProgram {
   const { jsCode, detectedLanguage, warnings } = transpileArduinoToJS(source);
@@ -159,6 +167,8 @@ export function compileRobotCode(
   const wires = options?.wires ?? [];
   const mcuPartId = options?.mcuPartId ?? null;
   const robotKind = options?.robotKind ?? 'car';
+  const commBus = options?.commBus;
+  const boardName = options?.boardLabel ?? mcuPartId ?? 'MCU';
 
   const arduinoEnv = {
     HIGH: 1,
@@ -248,6 +258,32 @@ export function compileRobotCode(
       print: (...args: unknown[]) => api.print(...args),
       println: (...args: unknown[]) => api.print(...args),
     },
+    Serial1: {
+      begin: (_baud?: number) => {
+        api.print(`UART1 bus ready (${_baud ?? 115200} baud)`);
+      },
+      print: (...args: unknown[]) => {
+        commBus?.send('uart1', args.map(String).join(' '));
+      },
+      println: (...args: unknown[]) => {
+        commBus?.send('uart1', args.map(String).join(' '));
+      },
+      available: () => commBus?.available?.('uart1') ?? 0,
+      readString: () => commBus?.read('uart1') ?? '',
+    },
+    boardName,
+    sendMsg: (channel: unknown, payload: unknown) => {
+      commBus?.send(String(channel ?? 'default'), payload);
+    },
+    readMsg: (channel: unknown) => commBus?.read(String(channel ?? 'default')) ?? '',
+    busSend: (channel: unknown, payload: unknown) => {
+      commBus?.send(String(channel ?? 'default'), payload);
+    },
+    busRead: (channel: unknown) => commBus?.read(String(channel ?? 'default')) ?? '',
+    espNowSend: (peer: unknown, data: unknown) => {
+      commBus?.send(String(peer ?? 'broadcast'), data);
+    },
+    espNowRead: (peer: unknown) => commBus?.read(String(peer ?? 'broadcast')) ?? '',
     __createServo: (_name: string) => ({
       attach: (_pin: unknown) => {},
       write: (deg: number) => api.setServoAngle(deg),
@@ -267,7 +303,8 @@ export function compileRobotCode(
         HIGH, LOW, INPUT, OUTPUT, INPUT_PULLUP, LED_BUILTIN, PI, TWO_PI, HALF_PI, DEC, HEX, BIN,
         pinMode, digitalWrite, digitalRead, analogWrite, analogRead, ledcWrite, ledcSetup, ledcAttachPin,
         pulseIn, delay, delayMicroseconds, millis, micros, constrain, map,
-        abs, min, max, pow, sqrt, sin, cos, tan, Serial, __createServo
+        abs, min, max, pow, sqrt, sin, cos, tan, Serial, Serial1, boardName,
+        sendMsg, readMsg, busSend, busRead, espNowSend, espNowRead, __createServo
       } = __ard;
       ${jsCode}
       return {

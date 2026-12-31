@@ -201,22 +201,60 @@ function addEspRfModule(
   group.add(modulePcb, shield, bevel, antCap);
 }
 
+/**
+ * Adds a miniature row of 3D SMD ceramic capacitors / thick-film resistors.
+ */
+function addSmdPassiveBank(
+  group: THREE.Group,
+  positions: Array<[number, number]>,
+  y: number,
+  steelMat: THREE.Material
+) {
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xb68a4c, roughness: 0.35, metalness: 0.15 });
+  const resMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.5, metalness: 0.25 });
+  const bodyGeo = new THREE.BoxGeometry(0.016, 0.008, 0.012);
+  const endGeo = new THREE.BoxGeometry(0.005, 0.009, 0.0125);
+  positions.forEach(([x, z], idx) => {
+    const body = new THREE.Mesh(bodyGeo, idx % 2 === 0 ? capMat : resMat);
+    body.position.set(x, y, z);
+    const e1 = new THREE.Mesh(endGeo, steelMat);
+    e1.position.set(x - 0.009, y, z);
+    const e2 = new THREE.Mesh(endGeo, steelMat);
+    e2.position.set(x + 0.009, y, z);
+    group.add(body, e1, e2);
+  });
+}
+
 export function buildDetailedMcuBoard(
   type: McuPartType,
   textures: ProceduralTextureSet,
   group: THREE.Group,
   isSoftwareGl: boolean
 ) {
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xd9b54c, metalness: 0.94, roughness: 0.2 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0xcdd5df, metalness: 0.92, roughness: 0.22 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x161b22, metalness: 0.35, roughness: 0.42 });
-  const shroudMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, metalness: 0.05, roughness: 0.72 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xdfb84f, metalness: 0.94, roughness: 0.18 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xd0d7e0, metalness: 0.94, roughness: 0.2 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x161b22, metalness: 0.38, roughness: 0.4 });
+  const shroudMat = new THREE.MeshStandardMaterial({ color: 0x1c2128, metalness: 0.06, roughness: 0.7 });
 
   const makePcbSlab = (w: number, h: number, d: number, topMap: THREE.CanvasTexture, sideHex: number) => {
     const topMat = isSoftwareGl
-      ? new THREE.MeshStandardMaterial({ map: topMap, roughness: 0.36, metalness: 0.16 })
-      : new THREE.MeshPhysicalMaterial({ map: topMap, roughness: 0.32, metalness: 0.14, clearcoat: 0.45, clearcoatRoughness: 0.24 });
-    const sideMat = new THREE.MeshStandardMaterial({ color: sideHex, roughness: 0.6, metalness: 0.12 });
+      ? new THREE.MeshStandardMaterial({
+          map: topMap,
+          bumpMap: textures.pcbBumpMap,
+          bumpScale: 0.0035,
+          roughness: 0.32,
+          metalness: 0.18,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          map: topMap,
+          bumpMap: textures.pcbBumpMap,
+          bumpScale: 0.004,
+          roughness: 0.28,
+          metalness: 0.16,
+          clearcoat: 0.62,
+          clearcoatRoughness: 0.2,
+        });
+    const sideMat = new THREE.MeshStandardMaterial({ color: sideHex, roughness: 0.56, metalness: 0.14 });
     const slab = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
     slab.position.y = h / 2;
     group.add(slab);
@@ -229,9 +267,16 @@ export function buildDetailedMcuBoard(
       const top = makePcbSlab(0.34, 0.03, 0.56, textures.pcbGreenMap, 0x14382c);
       addEspRfModule(group, 0.21, 0.21, top + 0.004, -0.08, steelMat, goldMat);
       addUsbConnector(group, 'micro', 0, top + 0.015, 0.255, steelMat, darkMat);
-      addTactSwitch(group, -0.09, top + 0.008, 0.2, 0x1e242c, steelMat);
-      addTactSwitch(group, 0.09, top + 0.008, 0.2, 0x1e242c, steelMat);
-      addVoltageRegulator(group, 0.02, top + 0.011, 0.14, darkMat, steelMat);
+      addQfpChip(group, 0.048, -0.038, top + 0.009, 0.175, 0, darkMat, steelMat);
+      addTactSwitch(group, -0.095, top + 0.008, 0.205, 0x1e242c, steelMat);
+      addTactSwitch(group, 0.095, top + 0.008, 0.205, 0x1e242c, steelMat);
+      addVoltageRegulator(group, 0.055, top + 0.011, 0.135, darkMat, steelMat);
+      addSmdPassiveBank(
+        group,
+        [[-0.08, 0.09], [-0.08, 0.12], [0.09, 0.09], [-0.02, 0.08]],
+        top + 0.005,
+        steelMat
+      );
       addSmdLed(group, -0.055, top + 0.005, 0.13, 0xef4444);
       addSmdLed(group, 0.068, top + 0.005, 0.11, 0x3b82f6);
       addMaleHeaderRow(group, 14, -0.145, top + 0.006, 0.44, goldMat, shroudMat);
@@ -245,9 +290,16 @@ export function buildDetailedMcuBoard(
       // Dual USB-C ports (UART + Native USB)
       addUsbConnector(group, 'usb-c', -0.085, top + 0.017, 0.302, steelMat, darkMat);
       addUsbConnector(group, 'usb-c', 0.085, top + 0.017, 0.302, steelMat, darkMat);
+      addQfpChip(group, 0.05, 0.04, top + 0.009, 0.19, 0, darkMat, steelMat);
       addTactSwitch(group, -0.11, top + 0.008, 0.19, 0x334155, steelMat);
       addTactSwitch(group, 0.11, top + 0.008, 0.19, 0x334155, steelMat);
-      addVoltageRegulator(group, -0.02, top + 0.011, 0.12, darkMat, steelMat);
+      addVoltageRegulator(group, -0.05, top + 0.011, 0.11, darkMat, steelMat);
+      addSmdPassiveBank(
+        group,
+        [[-0.08, 0.06], [0.06, 0.06], [0.09, 0.09], [-0.01, 0.22]],
+        top + 0.005,
+        steelMat
+      );
       // On-board RGB WS2812 indicator + PWR LED
       addSmdLed(group, 0, top + 0.006, 0.18, 0x38bdf8);
       addSmdLed(group, 0.07, top + 0.005, 0.1, 0xef4444);
@@ -315,11 +367,25 @@ export function buildDetailedMcuBoard(
       addSmdLed(group, -0.02, top + 0.005, -0.08, 0x22c55e);
       addSmdLed(group, -0.02, top + 0.005, -0.035, 0xf59e0b);
       addSmdLed(group, -0.02, top + 0.005, 0.01, 0xf59e0b);
-      // Iconic black female pin header strips
+      // Iconic black female pin header strips + 2x3 ICSP debug pins
       const fStripL = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.075, 0.46), shroudMat);
       fStripL.position.set(-0.235, top + 0.038, 0.06);
       const fStripR = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.075, 0.46), shroudMat);
       fStripR.position.set(0.235, top + 0.038, 0.06);
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 2; c++) {
+          const pin = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.048, 0.01), goldMat);
+          pin.position.set(-0.02 + c * 0.034, top + 0.024, 0.25 + r * 0.03);
+          group.add(pin);
+        }
+      }
+      addQfpChip(group, 0.056, -0.12, top + 0.01, -0.06, Math.PI / 4, darkMat, steelMat);
+      addSmdPassiveBank(
+        group,
+        [[-0.08, -0.14], [-0.14, 0.08], [0.16, 0.02], [-0.14, 0.22]],
+        top + 0.005,
+        steelMat
+      );
       group.add(barrel, barrelHole, dipSocket, dipChip, xtal, cap1, cap2, fStripL, fStripR);
       break;
     }

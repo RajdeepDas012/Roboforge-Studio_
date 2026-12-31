@@ -9,6 +9,7 @@ export interface ProceduralTextureSet {
   pcbBlueMap: THREE.CanvasTexture;
   pcbRedMap: THREE.CanvasTexture;
   pcbBlackMap: THREE.CanvasTexture;
+  pcbBumpMap: THREE.CanvasTexture;
   pcbStmMap: THREE.CanvasTexture;
   pcbPicoMap: THREE.CanvasTexture;
   pcbMegaMap: THREE.CanvasTexture;
@@ -16,6 +17,7 @@ export interface ProceduralTextureSet {
   pcbEsp8266Map: THREE.CanvasTexture;
   pcbPurpleMap: THREE.CanvasTexture;
   chassisPlateMap: THREE.CanvasTexture;
+  chassisBumpMap: THREE.CanvasTexture;
   hazardMap: THREE.CanvasTexture;
   helipadMap: THREE.CanvasTexture;
   batteryLabelMap: THREE.CanvasTexture;
@@ -100,21 +102,81 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const concreteBump = finalizeTexture(cbC, false, maxAnisotropy, 28, 28);
 
-  // 2. Carbon fiber twill weave
-  const [cfC, cfCtx] = makeCanvas(128, 128);
-  cfCtx.fillStyle = '#181c22';
-  cfCtx.fillRect(0, 0, 128, 128);
-  for (let y = 0; y < 128; y += 8) {
-    for (let x = 0; x < 128; x += 8) {
-      const diag = ((x + y) / 8) % 2 === 0;
-      cfCtx.fillStyle = diag ? '#2b313b' : '#161a20';
-      cfCtx.fillRect(x, y, 7, 7);
-      cfCtx.fillStyle = diag ? '#3c4554' : '#202630';
-      cfCtx.fillRect(x + 1, y + 1, 5, 2);
+  // 2. High-detail 2x2 diagonal twill carbon fiber weave + bump map
+  const [cfC, cfCtx] = makeCanvas(256, 256);
+  const [cfbC, cfbCtx] = makeCanvas(256, 256);
+  cfCtx.fillStyle = '#14171c';
+  cfCtx.fillRect(0, 0, 256, 256);
+  cfbCtx.fillStyle = '#404040';
+  cfbCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 8) {
+    for (let x = 0; x < 256; x += 8) {
+      const phase = ((x / 8) + (y / 8)) % 4;
+      const bright = phase < 2;
+      const grad = cfCtx.createLinearGradient(x, y, bright ? x + 8 : x, bright ? y : y + 8);
+      if (bright) {
+        grad.addColorStop(0, '#1e242e');
+        grad.addColorStop(0.45, '#3b4454');
+        grad.addColorStop(0.55, '#4b5566');
+        grad.addColorStop(1, '#1b2029');
+      } else {
+        grad.addColorStop(0, '#11141a');
+        grad.addColorStop(0.5, '#252b36');
+        grad.addColorStop(1, '#101318');
+      }
+      cfCtx.fillStyle = grad;
+      cfCtx.fillRect(x, y, 7.5, 7.5);
+      // Individual carbon tow micro-lines
+      cfCtx.fillStyle = 'rgba(255,255,255,0.04)';
+      if (bright) cfCtx.fillRect(x, y + 3, 7.5, 1);
+      else cfCtx.fillRect(x + 3, y, 1, 7.5);
+
+      cfbCtx.fillStyle = bright ? '#c8c8c8' : '#686868';
+      cfbCtx.fillRect(x + 0.5, y + 0.5, 7, 7);
     }
   }
-  const carbonMap = finalizeTexture(cfC, true, maxAnisotropy, 6, 6);
-  const carbonBump = finalizeTexture(cfC, false, maxAnisotropy, 6, 6);
+  const carbonMap = finalizeTexture(cfC, true, maxAnisotropy, 5, 5);
+  const carbonBump = finalizeTexture(cfbC, false, maxAnisotropy, 5, 5);
+
+  // 2b. Shared 512x512 PCB copper trace & pad bump map for realistic specular relief
+  const [pbC, pbCtx] = makeCanvas(512, 512);
+  pbCtx.fillStyle = '#606060';
+  pbCtx.fillRect(0, 0, 512, 512);
+  // Subtle FR-4 diagonal fiberglass cloth texture
+  pbCtx.fillStyle = '#6a6a6a';
+  for (let i = 0; i < 512; i += 6) {
+    pbCtx.fillRect(0, i, 512, 1.5);
+    pbCtx.fillRect(i, 0, 1.5, 512);
+  }
+  // Raised copper trace veins & gold edge pads
+  pbCtx.strokeStyle = '#9a9a9a';
+  pbCtx.lineWidth = 3;
+  for (let i = 0; i < 14; i++) {
+    const py = 68 + (i / 13) * 376;
+    pbCtx.beginPath();
+    pbCtx.moveTo(28, py);
+    pbCtx.lineTo(110, py);
+    pbCtx.lineTo(155, py + (i < 7 ? 14 : -14));
+    pbCtx.lineTo(220, py + (i < 7 ? 14 : -14));
+    pbCtx.stroke();
+    pbCtx.beginPath();
+    pbCtx.moveTo(484, py);
+    pbCtx.lineTo(402, py);
+    pbCtx.lineTo(357, py + (i < 7 ? 14 : -14));
+    pbCtx.lineTo(292, py + (i < 7 ? 14 : -14));
+    pbCtx.stroke();
+    pbCtx.fillStyle = '#ececec';
+    pbCtx.beginPath();
+    pbCtx.arc(28, py, 10, 0, Math.PI * 2);
+    pbCtx.arc(484, py, 10, 0, Math.PI * 2);
+    pbCtx.fill();
+    pbCtx.fillStyle = '#181818';
+    pbCtx.beginPath();
+    pbCtx.arc(28, py, 5, 0, Math.PI * 2);
+    pbCtx.arc(484, py, 5, 0, Math.PI * 2);
+    pbCtx.fill();
+  }
+  const pcbBumpMap = finalizeTexture(pbC, false, maxAnisotropy);
 
   // 3. High-detail 512x512 photorealistic PCB silkscreen generator
   interface PcbSpec {
@@ -132,155 +194,222 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
 
   function makePhotorealPcb(spec: PcbSpec): THREE.CanvasTexture {
-    const [c, ctx] = makeCanvas(512, 512);
-    const padColor = spec.padColor ?? '#d9b54c';
+    const [c, ctx] = makeCanvas(1024, 1024);
+    ctx.scale(2, 2);
+    const padColor = spec.padColor ?? '#dfb84f';
 
-    // Subtle solder mask radial sheen gradient
+    // Deep glossy solder mask gradient
     const bgGrad = ctx.createLinearGradient(0, 0, 512, 512);
     bgGrad.addColorStop(0, spec.bg);
-    bgGrad.addColorStop(0.55, spec.bgShade);
+    bgGrad.addColorStop(0.5, spec.bgShade);
     bgGrad.addColorStop(1, spec.bg);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, 512, 512);
 
-    // Subtle FR-4 fiberglass weave under solder mask
-    ctx.fillStyle = 'rgba(255,255,255,0.025)';
-    for (let y = 0; y < 512; y += 8) {
-      ctx.fillRect(0, y, 512, 2);
-    }
-    for (let x = 0; x < 512; x += 8) {
-      ctx.fillRect(x, 0, 2, 512);
-    }
+    // Authentic FR-4 fiberglass woven core visible through solder mask
+    ctx.fillStyle = 'rgba(255,255,255,0.022)';
+    for (let y = 0; y < 512; y += 6) ctx.fillRect(0, y, 512, 1.5);
+    for (let x = 0; x < 512; x += 6) ctx.fillRect(x, 0, 1.5, 512);
 
-    // Copper ground-pour bus stripes
+    // Ground pour plane with subtle cross-hatched copper relief
     ctx.fillStyle = spec.trace;
-    ctx.globalAlpha = 0.22;
-    ctx.fillRect(58, 70, 396, 372);
+    ctx.globalAlpha = 0.24;
+    ctx.fillRect(54, 64, 404, 384);
+    ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+    ctx.lineWidth = 1;
+    for (let h = -300; h < 600; h += 16) {
+      ctx.beginPath();
+      ctx.moveTo(54 + h, 64);
+      ctx.lineTo(54 + h + 384, 448);
+      ctx.stroke();
+    }
     ctx.globalAlpha = 1;
 
-    // Fine 45-degree mitered copper traces fanning from center IC to edge pin pads
+    // Fine 45-degree mitered serpentine copper traces + stitched via arrays
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const leftCount = spec.leftPins.length;
     const rightCount = spec.rightPins.length;
 
+    const drawVia = (vx: number, vy: number, r = 4.2) => {
+      ctx.fillStyle = padColor;
+      ctx.beginPath();
+      ctx.arc(vx, vy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#090c10';
+      ctx.beginPath();
+      ctx.arc(vx, vy, r * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
     for (let i = 0; i < leftCount; i++) {
       const py = 72 + (i / Math.max(1, leftCount - 1)) * 368;
-      const midY = py + (i < leftCount / 2 ? 16 : -16);
-      ctx.strokeStyle = i % 3 === 0 ? spec.traceBright : spec.trace;
-      ctx.lineWidth = i % 4 === 0 ? 4 : 2.5;
+      const midY = py + (i < leftCount / 2 ? 18 : -18);
+      // Darker copper halo edge for real raised-trace depth
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = (i % 4 === 0 ? 4.4 : 2.8) + 1.8;
       ctx.beginPath();
       ctx.moveTo(30, py);
-      ctx.lineTo(95, py);
+      ctx.lineTo(92, py);
       ctx.lineTo(132, midY);
-      ctx.lineTo(220, midY);
+      ctx.lineTo(222, midY);
       ctx.stroke();
 
-      // Tiny via hole along trace
-      if (i % 2 === 0) {
-        ctx.fillStyle = padColor;
-        ctx.beginPath();
-        ctx.arc(108, py, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#0d1117';
-        ctx.beginPath();
-        ctx.arc(108, py, 2.0, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.strokeStyle = i % 3 === 0 ? spec.traceBright : spec.trace;
+      ctx.lineWidth = i % 4 === 0 ? 4.0 : 2.4;
+      ctx.beginPath();
+      ctx.moveTo(30, py);
+      ctx.lineTo(92, py);
+      ctx.lineTo(132, midY);
+      ctx.lineTo(222, midY);
+      ctx.stroke();
+
+      if (i % 2 === 0) drawVia(106, py, 4.4);
+      if (i % 3 === 1) drawVia(144, midY, 3.6);
     }
 
     for (let i = 0; i < rightCount; i++) {
       const py = 72 + (i / Math.max(1, rightCount - 1)) * 368;
-      const midY = py + (i < rightCount / 2 ? 16 : -16);
-      ctx.strokeStyle = i % 3 === 0 ? spec.traceBright : spec.trace;
-      ctx.lineWidth = i % 4 === 0 ? 4 : 2.5;
+      const midY = py + (i < rightCount / 2 ? 18 : -18);
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = (i % 4 === 0 ? 4.4 : 2.8) + 1.8;
       ctx.beginPath();
       ctx.moveTo(482, py);
-      ctx.lineTo(417, py);
+      ctx.lineTo(420, py);
       ctx.lineTo(380, midY);
-      ctx.lineTo(292, midY);
+      ctx.lineTo(290, midY);
       ctx.stroke();
 
-      if (i % 2 === 1) {
-        ctx.fillStyle = padColor;
-        ctx.beginPath();
-        ctx.arc(404, py, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#0d1117';
-        ctx.beginPath();
-        ctx.arc(404, py, 2.0, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.strokeStyle = i % 3 === 0 ? spec.traceBright : spec.trace;
+      ctx.lineWidth = i % 4 === 0 ? 4.0 : 2.4;
+      ctx.beginPath();
+      ctx.moveTo(482, py);
+      ctx.lineTo(420, py);
+      ctx.lineTo(380, midY);
+      ctx.lineTo(290, midY);
+      ctx.stroke();
+
+      if (i % 2 === 1) drawVia(406, py, 4.4);
+      if (i % 3 === 0) drawVia(368, midY, 3.6);
     }
 
-    // Silkscreen perimeter frame & fiducial marks
-    ctx.strokeStyle = 'rgba(255,255,255,0.72)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(12, 12, 488, 488);
+    // Ground plane perimeter stitching vias
+    for (let s = 88; s <= 424; s += 42) {
+      drawVia(s, 62, 2.8);
+      drawVia(s, 450, 2.8);
+    }
+
+    // Crisp dual silkscreen border frame
+    ctx.strokeStyle = 'rgba(255,255,255,0.78)';
+    ctx.lineWidth = 2.6;
+    ctx.strokeRect(10, 10, 492, 492);
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(16, 16, 480, 480);
 
     // Subtle accent divider bar
     if (spec.accentColor) {
       ctx.fillStyle = spec.accentColor;
-      ctx.fillRect(18, 456, 476, 4);
+      ctx.fillRect(18, 456, 476, 3.5);
     }
 
-    // SMD component silkscreen footprints scattered naturally
-    const smdPositions = [
-      [148, 360],
-      [176, 360],
-      [330, 360],
-      [358, 360],
-      [152, 120],
-      [348, 120],
-      [152, 392],
-      [338, 392],
+    // SMD component bank silkscreens with tin solder fillets & component codes
+    const smdBank: Array<[number, number, string, string]> = [
+      [142, 118, '#b8860b', 'C1'],
+      [172, 118, '#b8860b', 'C2'],
+      [338, 118, '#1e293b', 'R1'],
+      [368, 118, '#1e293b', 'R2'],
+      [142, 356, '#1e293b', 'R3'],
+      [172, 356, '#1e293b', 'R4'],
+      [202, 356, '#b8860b', 'C3'],
+      [310, 356, '#b8860b', 'C4'],
+      [340, 356, '#1e293b', 'R5'],
+      [370, 356, '#1e293b', 'R6'],
+      [148, 392, '#b8860b', 'C5'],
+      [178, 392, '#1e293b', 'D1'],
+      [336, 392, '#1e293b', 'R7'],
+      [366, 392, '#b8860b', 'C6'],
     ];
-    for (const [sx, sy] of smdPositions) {
-      ctx.fillStyle = '#c9d1d9';
-      ctx.fillRect(sx - 6, sy - 4, 5, 8);
-      ctx.fillRect(sx + 7, sy - 4, 5, 8);
-      ctx.fillStyle = '#24292f';
-      ctx.fillRect(sx - 1, sy - 3.5, 8, 7);
+    ctx.font = 'bold 7.5px monospace';
+    ctx.textAlign = 'center';
+    for (const [sx, sy, bodyCol, ref] of smdBank) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(sx - 10, sy - 6.5, 24, 13);
+      ctx.fillStyle = '#d1d5db';
+      ctx.fillRect(sx - 8, sy - 4.5, 6, 9);
+      ctx.fillRect(sx + 6, sy - 4.5, 6, 9);
+      ctx.fillStyle = bodyCol;
+      ctx.fillRect(sx - 2, sy - 4, 8, 8);
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillText(ref, sx + 2, sy - 9);
     }
 
-    // Gold plated edge pin pads + real pin labels
-    ctx.font = 'bold 14px monospace';
+    // Mini silkscreen QR matrix + CE/RoHS/Pb-free stamps for authentic factory look
+    const qx = 236;
+    const qy = 398;
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillRect(qx - 2, qy - 2, 40, 40);
+    ctx.fillStyle = spec.bg;
+    for (let r = 0; r < 6; r++) {
+      for (let col = 0; col < 6; col++) {
+        if ((r * 7 + col * 11 + spec.title.length) % 2 === 0 || (r < 2 && col < 2)) {
+          ctx.fillRect(qx + col * 6, qy + r * 6, 5, 5);
+        }
+      }
+    }
+    ctx.font = 'bold 9px monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.textAlign = 'left';
+    ctx.fillText('CE  RoHS  Pb-FREE', 110, 424);
+    ctx.textAlign = 'right';
+    ctx.fillText('ENIG · 1.6mm FR4', 402, 424);
+
+    // Gold ENIG plated edge pin pads + crisp pin labels
+    ctx.font = 'bold 13.5px monospace';
     ctx.textBaseline = 'middle';
 
     for (let i = 0; i < leftCount; i++) {
       const py = 72 + (i / Math.max(1, leftCount - 1)) * 368;
-      // Outer gold ring
+      // Outer ring shadow + gold pad + inner drill hole
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.beginPath();
+      ctx.arc(28, py, 12.2, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = padColor;
       ctx.beginPath();
-      ctx.arc(28, py, 10.5, 0, Math.PI * 2);
+      ctx.arc(28, py, 10.6, 0, Math.PI * 2);
       ctx.fill();
-      // Drilled center hole
       ctx.fillStyle = '#090c10';
       ctx.beginPath();
       ctx.arc(28, py, 5.2, 0, Math.PI * 2);
       ctx.fill();
-      // Silkscreen label
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      // Crisp white pin silkscreen
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
       ctx.textAlign = 'left';
-      ctx.fillText(spec.leftPins[i], 44, py);
+      ctx.fillText(spec.leftPins[i], 45, py);
     }
 
     for (let i = 0; i < rightCount; i++) {
       const py = 72 + (i / Math.max(1, rightCount - 1)) * 368;
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.beginPath();
+      ctx.arc(484, py, 12.2, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = padColor;
       ctx.beginPath();
-      ctx.arc(484, py, 10.5, 0, Math.PI * 2);
+      ctx.arc(484, py, 10.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#090c10';
       ctx.beginPath();
       ctx.arc(484, py, 5.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
       ctx.textAlign = 'right';
-      ctx.fillText(spec.rightPins[i], 468, py);
+      ctx.fillText(spec.rightPins[i], 467, py);
     }
 
-    // Corner plated mounting holes
+    // Corner plated M2.5 mounting holes
     if (spec.showCornerHoles !== false) {
       const holes = [
         [28, 28],
@@ -291,27 +420,35 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       for (const [hx, hy] of holes) {
         ctx.fillStyle = padColor;
         ctx.beginPath();
-        ctx.arc(hx, hy, 13, 0, Math.PI * 2);
+        ctx.arc(hx, hy, 14, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#0a0d12';
         ctx.beginPath();
-        ctx.arc(hx, hy, 7.5, 0, Math.PI * 2);
+        ctx.arc(hx, hy, 7.6, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
     // Crisp silkscreen board title & revision stamps
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.fillStyle = 'rgba(255,255,255,0.97)';
     ctx.font = 'bold 28px monospace';
-    ctx.fillText(spec.title, 256, 42);
-    ctx.font = 'bold 16px monospace';
-    ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    ctx.fillText(spec.title, 256, 40);
+    ctx.font = 'bold 15px monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.86)';
     ctx.fillText(spec.subtitle, 256, 478);
 
-    // EN / BOOT tiny button silkscreen badges
+    // Pin 1 marker triangle & RST/BOOT legends
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(46, 54);
+    ctx.lineTo(54, 46);
+    ctx.lineTo(54, 62);
+    ctx.closePath();
+    ctx.fill();
+
     ctx.font = 'bold 12px monospace';
-    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillStyle = 'rgba(255,255,255,0.82)';
     ctx.fillText('RST', 120, 444);
     ctx.fillText('BOOT', 392, 444);
 
@@ -438,36 +575,112 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     rightPins: ['CSB', 'SDO'],
   });
 
-  // 4. Anodized chassis deck silkscreen
-  const [chC, chCtx] = makeCanvas(512, 512);
-  chCtx.fillStyle = '#252d38';
+  // 4. Ultra-detailed 1024x1024 CNC anodized aluminum chassis deck + matching bump map
+  const [chC, chCtx] = makeCanvas(1024, 1024);
+  const [chbC, chbCtx] = makeCanvas(1024, 1024);
+  chCtx.scale(2, 2);
+  chbCtx.scale(2, 2);
+
+  const chGrad = chCtx.createLinearGradient(0, 0, 512, 512);
+  chGrad.addColorStop(0, '#2c3440');
+  chGrad.addColorStop(0.5, '#202630');
+  chGrad.addColorStop(1, '#2a323e');
+  chCtx.fillStyle = chGrad;
   chCtx.fillRect(0, 0, 512, 512);
-  chCtx.strokeStyle = 'rgba(255,255,255,0.04)';
-  for (let i = 0; i < 512; i += 3) {
+  chbCtx.fillStyle = '#909090';
+  chbCtx.fillRect(0, 0, 512, 512);
+
+  // Fine brushed directional aluminum grain
+  for (let i = 0; i < 512; i += 2) {
+    const a = 0.02 + Math.random() * 0.045;
+    chCtx.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${a})`;
+    chCtx.fillRect(0, i, 512, 1);
+    const bv = 136 + Math.floor(Math.random() * 18);
+    chbCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+    chbCtx.fillRect(0, i, 512, 1);
+  }
+
+  // Chamfered perimeter border + safety orange pinstripe + corner bolt bosses
+  chCtx.strokeStyle = 'rgba(232,125,42,0.72)';
+  chCtx.lineWidth = 3.5;
+  chCtx.strokeRect(14, 14, 484, 484);
+  chCtx.strokeStyle = 'rgba(255,255,255,0.14)';
+  chCtx.lineWidth = 1;
+  chCtx.strokeRect(22, 22, 468, 468);
+
+  // Subtle metric grid / laser-etched alignment ticks
+  chCtx.strokeStyle = 'rgba(255,255,255,0.08)';
+  chCtx.lineWidth = 1;
+  for (let g = 64; g < 512; g += 64) {
     chCtx.beginPath();
-    chCtx.moveTo(0, i);
-    chCtx.lineTo(512, i);
+    chCtx.moveTo(g, 24);
+    chCtx.lineTo(g, 488);
+    chCtx.stroke();
+    chCtx.beginPath();
+    chCtx.moveTo(24, g);
+    chCtx.lineTo(488, g);
     chCtx.stroke();
   }
-  chCtx.strokeStyle = 'rgba(232,125,42,0.55)';
-  chCtx.lineWidth = 4;
-  chCtx.strokeRect(18, 18, 476, 476);
+
+  // Forward heading chevron & laser-engraved chassis code
   chCtx.fillStyle = '#e87d2a';
   chCtx.beginPath();
-  chCtx.moveTo(256, 36);
-  chCtx.lineTo(292, 82);
-  chCtx.lineTo(220, 82);
+  chCtx.moveTo(256, 30);
+  chCtx.lineTo(288, 72);
+  chCtx.lineTo(268, 72);
+  chCtx.lineTo(256, 56);
+  chCtx.lineTo(244, 72);
+  chCtx.lineTo(224, 72);
   chCtx.closePath();
   chCtx.fill();
-  chCtx.fillStyle = '#11161d';
-  for (let x = 70; x <= 442; x += 62) {
-    for (let y = 110; y <= 430; y += 64) {
+
+  chCtx.fillStyle = 'rgba(226,232,240,0.72)';
+  chCtx.font = 'bold 14px monospace';
+  chCtx.textAlign = 'center';
+  chCtx.fillText('ROBOFORGE · CNC 6061-T6 · REV 3', 256, 488);
+
+  // Metric millimeter scale ruler along left/right edges
+  chCtx.fillStyle = 'rgba(226,232,240,0.5)';
+  for (let ry = 80; ry <= 432; ry += 16) {
+    const major = (ry - 80) % 64 === 0;
+    chCtx.fillRect(26, ry, major ? 12 : 6, 1.5);
+    chCtx.fillRect(486 - (major ? 12 : 6), ry, major ? 12 : 6, 1.5);
+  }
+
+  // Machined M3 slotted mounting cutouts (visible depth in both albedo & bump)
+  for (let x = 72; x <= 440; x += 61.3) {
+    for (let y = 104; y <= 432; y += 64) {
+      chCtx.fillStyle = '#3b4554';
       chCtx.beginPath();
-      chCtx.roundRect(x - 12, y - 5, 24, 10, 5);
+      chCtx.roundRect(x - 14, y - 7, 28, 14, 7);
       chCtx.fill();
+      chCtx.fillStyle = '#0e1218';
+      chCtx.beginPath();
+      chCtx.roundRect(x - 11, y - 4.5, 22, 9, 4.5);
+      chCtx.fill();
+
+      chbCtx.fillStyle = '#202020';
+      chbCtx.beginPath();
+      chbCtx.roundRect(x - 12, y - 5, 24, 10, 5);
+      chbCtx.fill();
     }
   }
+
+  // Center cable pass-through grommet slot
+  chCtx.fillStyle = '#141920';
+  chCtx.strokeStyle = '#64748b';
+  chCtx.lineWidth = 2;
+  chCtx.beginPath();
+  chCtx.roundRect(216, 226, 80, 60, 12);
+  chCtx.fill();
+  chCtx.stroke();
+  chbCtx.fillStyle = '#101010';
+  chbCtx.beginPath();
+  chbCtx.roundRect(218, 228, 76, 56, 10);
+  chbCtx.fill();
+
   const chassisPlateMap = finalizeTexture(chC, true, maxAnisotropy);
+  const chassisBumpMap = finalizeTexture(chbC, false, maxAnisotropy);
 
   // 5. Hazard chevron stripes
   const [hzC, hzCtx] = makeCanvas(256, 128);
@@ -719,34 +932,78 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const solarPanelMap = finalizeTexture(spC, true, maxAnisotropy);
 
-  // 17. Solderless Half Breadboard (400-pt)
-  const [bbC, bbCtx] = makeCanvas(512, 320);
+  // 17. High-detail 1024x640 Solderless Breadboard with row numbers, letters & beveled tie-points
+  const [bbC, bbCtx] = makeCanvas(1024, 640);
+  bbCtx.scale(2, 2);
   bbCtx.fillStyle = '#eef2f5';
   bbCtx.fillRect(0, 0, 512, 320);
-  // Power rail stripes
+  // Subtle ABS mold shading on edges
+  const bbEdge = bbCtx.createLinearGradient(0, 0, 0, 320);
+  bbEdge.addColorStop(0, 'rgba(0,0,0,0.06)');
+  bbEdge.addColorStop(0.06, 'rgba(255,255,255,0)');
+  bbEdge.addColorStop(0.94, 'rgba(255,255,255,0)');
+  bbEdge.addColorStop(1, 'rgba(0,0,0,0.08)');
+  bbCtx.fillStyle = bbEdge;
+  bbCtx.fillRect(0, 0, 512, 320);
+  // Power rail stripes + polarity symbols
   bbCtx.fillStyle = '#dc2626';
-  bbCtx.fillRect(16, 18, 480, 4);
+  bbCtx.fillRect(16, 16, 480, 4);
   bbCtx.fillRect(16, 298, 480, 4);
   bbCtx.fillStyle = '#2563eb';
   bbCtx.fillRect(16, 52, 480, 4);
   bbCtx.fillRect(16, 264, 480, 4);
-  // Center DIP ravine trench
-  bbCtx.fillStyle = '#d1d8e0';
-  bbCtx.fillRect(16, 148, 480, 24);
-  // Tie-point square holes
-  bbCtx.fillStyle = '#1e242c';
+  bbCtx.font = 'bold 11px monospace';
+  bbCtx.textAlign = 'center';
+  bbCtx.fillStyle = '#dc2626';
+  bbCtx.fillText('+', 10, 30);
+  bbCtx.fillText('+', 502, 30);
+  bbCtx.fillText('+', 10, 290);
+  bbCtx.fillStyle = '#2563eb';
+  bbCtx.fillText('-', 10, 45);
+  bbCtx.fillText('-', 502, 45);
+  bbCtx.fillText('-', 10, 276);
+  // Center DIP IC ravine trench
+  bbCtx.fillStyle = '#cbd5e1';
+  bbCtx.fillRect(16, 146, 480, 28);
+  bbCtx.fillStyle = '#94a3b8';
+  bbCtx.fillRect(16, 146, 480, 2);
+  bbCtx.fillRect(16, 172, 480, 2);
+  // Printed column numbers (1, 5, 10, 15, 20, 25, 30) & row letters
+  bbCtx.fillStyle = '#475569';
+  bbCtx.font = 'bold 7.5px monospace';
   for (let col = 0; col < 30; col++) {
     const x = 24 + col * 15.8;
-    // Top & bottom rails
-    bbCtx.fillRect(x, 28, 6, 6);
-    bbCtx.fillRect(x, 40, 6, 6);
-    bbCtx.fillRect(x, 274, 6, 6);
-    bbCtx.fillRect(x, 286, 6, 6);
+    if (col === 0 || (col + 1) % 5 === 0) {
+      bbCtx.fillText(String(col + 1), x + 3, 64);
+      bbCtx.fillText(String(col + 1), x + 3, 259);
+    }
+    // Rail holes (5 per group)
+    const drawHole = (hx: number, hy: number) => {
+      bbCtx.fillStyle = '#cfd6de';
+      bbCtx.fillRect(hx - 1.2, hy - 1.2, 8.4, 8.4);
+      bbCtx.fillStyle = '#181e26';
+      bbCtx.fillRect(hx, hy, 6, 6);
+      bbCtx.fillStyle = '#94a3b8';
+      bbCtx.fillRect(hx + 2, hy + 2, 2, 2);
+    };
+    if (col % 6 !== 5) {
+      drawHole(x, 26);
+      drawHole(x, 38);
+      drawHole(x, 274);
+      drawHole(x, 286);
+    }
     // Main strips A-E and F-J
     for (let r = 0; r < 5; r++) {
-      bbCtx.fillRect(x, 70 + r * 14.5, 6, 6);
-      bbCtx.fillRect(x, 184 + r * 14.5, 6, 6);
+      drawHole(x, 70 + r * 14.5);
+      drawHole(x, 182 + r * 14.5);
     }
+  }
+  const letters = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
+  bbCtx.fillStyle = '#475569';
+  bbCtx.font = 'bold 8px monospace';
+  for (let r = 0; r < 5; r++) {
+    bbCtx.fillText(letters[r], 11, 75 + r * 14.5);
+    bbCtx.fillText(letters[r + 5], 11, 187 + r * 14.5);
   }
   const breadboardMap = finalizeTexture(bbC, true, maxAnisotropy);
 
@@ -780,6 +1037,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     pcbBlueMap,
     pcbRedMap,
     pcbBlackMap,
+    pcbBumpMap,
     pcbStmMap,
     pcbPicoMap,
     pcbMegaMap,
@@ -787,6 +1045,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     pcbEsp8266Map,
     pcbPurpleMap,
     chassisPlateMap,
+    chassisBumpMap,
     hazardMap,
     helipadMap,
     batteryLabelMap,
@@ -811,6 +1070,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       pcbBlueMap.dispose();
       pcbRedMap.dispose();
       pcbBlackMap.dispose();
+      pcbBumpMap.dispose();
       pcbStmMap.dispose();
       pcbPicoMap.dispose();
       pcbMegaMap.dispose();
@@ -818,6 +1078,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       pcbEsp8266Map.dispose();
       pcbPurpleMap.dispose();
       chassisPlateMap.dispose();
+      chassisBumpMap.dispose();
       hazardMap.dispose();
       helipadMap.dispose();
       batteryLabelMap.dispose();

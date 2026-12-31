@@ -563,5 +563,146 @@ export function PartThumbnail({ type }: { type: PartType }) {
           <circle cx="20" cy="20" r="2.5" fill="#1e293b" />
         </svg>
       );
+    case 'custom-pcb':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="5" y="8" width="30" height="24" rx="2" fill="#145238" stroke="#e87d2a" strokeWidth="1.2" />
+          <circle cx="9" cy="12" r="1.5" fill="#d9b54c" />
+          <circle cx="31" cy="12" r="1.5" fill="#d9b54c" />
+          <circle cx="9" cy="28" r="1.5" fill="#d9b54c" />
+          <circle cx="31" cy="28" r="1.5" fill="#d9b54c" />
+          <rect x="14" y="15" width="10" height="10" rx="1" fill="#181c22" stroke="#94a3b8" strokeWidth="0.9" />
+          <path d="M12 20 L14 20 M24 18 L29 18 M24 22 L29 22" stroke="#4ade80" strokeWidth="1.2" />
+        </svg>
+      );
+    case 'rplidar-a1':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="8" y="18" width="24" height="14" rx="2" fill="#1e242c" stroke="#64748b" strokeWidth="1.1" />
+          <circle cx="20" cy="17" r="9" fill="#0f172a" stroke="#e87d2a" strokeWidth="1.8" />
+          <circle cx="17" cy="16" r="2.2" fill="#38bdf8" />
+          <circle cx="23" cy="16" r="2.2" fill="#38bdf8" />
+        </svg>
+      );
+    case 'tof-vl53l0x':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="8" y="11" width="24" height="18" rx="2" fill="#581c87" stroke="#c084fc" strokeWidth="1.1" />
+          <rect x="14" y="16" width="12" height="7" rx="1" fill="#0f172a" />
+          <circle cx="18" cy="19.5" r="1.5" fill="#ef4444" />
+          <circle cx="22" cy="19.5" r="1.5" fill="#ef4444" />
+        </svg>
+      );
+    case 'gps-neo6m':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="7" y="7" width="26" height="26" rx="2" fill="#1d4ed8" stroke="#60a5fa" strokeWidth="1.1" />
+          <rect x="11" y="11" width="18" height="18" rx="1.5" fill="#d6c7a9" stroke="#a89878" strokeWidth="1" />
+          <circle cx="20" cy="20" r="2.4" fill="#cbd5e1" />
+        </svg>
+      );
+    case 'joystick-module':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="8" y="10" width="24" height="22" rx="2" fill="#161b22" stroke="#475569" strokeWidth="1.1" />
+          <circle cx="20" cy="19" r="8" fill="#252d38" stroke="#94a3b8" strokeWidth="1.4" />
+          <circle cx="20" cy="19" r="4" fill="#0f172a" />
+        </svg>
+      );
+    case 'mg996r-servo':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="6" y="13" width="28" height="16" rx="2" fill="#11161d" stroke="#64748b" strokeWidth="1.1" />
+          <circle cx="15" cy="21" r="6" fill="#cbd5e1" stroke="#475569" strokeWidth="1" />
+          <circle cx="15" cy="21" r="2.5" fill="#e87d2a" />
+        </svg>
+      );
+    case 'robot-arm-4dof':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="8" y="30" width="24" height="5" rx="1.5" fill="#334155" />
+          <line x1="18" y1="30" x2="14" y2="17" stroke="#f0b429" strokeWidth="4" strokeLinecap="round" />
+          <line x1="14" y1="17" x2="28" y2="11" stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
+          <circle cx="14" cy="17" r="3" fill="#e87d2a" />
+          <path d="M28 9 L34 7 M28 13 L34 15" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'robot-leg-3dof':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <circle cx="14" cy="10" r="4" fill="#e87d2a" />
+          <line x1="14" y1="10" x2="26" y2="21" stroke="#f0b429" strokeWidth="4" strokeLinecap="round" />
+          <circle cx="26" cy="21" r="3.5" fill="#cbd5e1" />
+          <line x1="26" y1="21" x2="17" y2="33" stroke="#334155" strokeWidth="3.5" strokeLinecap="round" />
+          <circle cx="17" cy="34" r="3" fill="#1e242c" />
+        </svg>
+      );
+    case 'breadboard-full':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="3" y="10" width="34" height="20" rx="2" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="1" />
+          <line x1="5" y1="13" x2="35" y2="13" stroke="#dc2626" strokeWidth="1.2" />
+          <line x1="5" y1="27" x2="35" y2="27" stroke="#2563eb" strokeWidth="1.2" />
+          <line x1="5" y1="20" x2="35" y2="20" stroke="#94a3b8" strokeWidth="2" />
+        </svg>
+      );
+    case 'breadboard-mini':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="7" y="11" width="26" height="18" rx="2" fill="#0284c7" stroke="#7dd3fc" strokeWidth="1.1" />
+          <line x1="9" y1="20" x2="31" y2="20" stroke="#0369a1" strokeWidth="2" />
+          <line x1="11" y1="16" x2="29" y2="16" stroke="#0c4a6e" strokeWidth="2" strokeDasharray="2 2" />
+          <line x1="11" y1="24" x2="29" y2="24" stroke="#0c4a6e" strokeWidth="2" strokeDasharray="2 2" />
+        </svg>
+      );
+    case 'capacitor-electrolytic':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="13" y="8" width="14" height="18" rx="3" fill="#1e3a8a" stroke="#60a5fa" strokeWidth="1" />
+          <rect x="21" y="9" width="3" height="16" fill="#cbd5e1" opacity="0.65" />
+          <line x1="17" y1="26" x2="17" y2="34" stroke="#cbd5e1" strokeWidth="1.8" />
+          <line x1="23" y1="26" x2="23" y2="32" stroke="#cbd5e1" strokeWidth="1.8" />
+        </svg>
+      );
+    case 'mosfet-irfz44n':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="12" y="6" width="16" height="10" rx="1" fill="#cbd5e1" />
+          <circle cx="20" cy="10" r="2.2" fill="#1e293b" />
+          <rect x="12" y="15" width="16" height="11" rx="1" fill="#181c22" stroke="#475569" strokeWidth="0.9" />
+          <line x1="15" y1="26" x2="15" y2="35" stroke="#cbd5e1" strokeWidth="1.5" />
+          <line x1="20" y1="26" x2="20" y2="35" stroke="#cbd5e1" strokeWidth="1.5" />
+          <line x1="25" y1="26" x2="25" y2="35" stroke="#cbd5e1" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'buzzer-active':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="8" y="9" width="24" height="22" rx="2" fill="#145238" stroke="#4ade80" strokeWidth="1" />
+          <circle cx="20" cy="20" r="8" fill="#11161d" stroke="#475569" strokeWidth="1.2" />
+          <circle cx="20" cy="20" r="2.5" fill="#d9b54c" />
+        </svg>
+      );
+    case 'robodog-chassis':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <rect x="9" y="13" width="22" height="13" rx="3" fill="#f0b429" stroke="#181c22" strokeWidth="1.4" />
+          <rect x="6" y="15" width="5" height="9" rx="1.5" fill="#1e242c" />
+          <line x1="6" y1="19.5" x2="10" y2="19.5" stroke="#38bdf8" strokeWidth="2" />
+          <line x1="13" y1="26" x2="11" y2="34" stroke="#334155" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="27" y1="26" x2="29" y2="34" stroke="#334155" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'hexapod-chassis':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <polygon points="20,9 30,14 30,26 20,31 10,26 10,14" fill="#1e242c" stroke="#e87d2a" strokeWidth="1.4" />
+          <circle cx="20" cy="20" r="4" fill="none" stroke="#38bdf8" strokeWidth="1.5" />
+          <line x1="10" y1="14" x2="4" y2="10" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+          <line x1="30" y1="14" x2="36" y2="10" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+          <line x1="10" y1="26" x2="4" y2="30" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+          <line x1="30" y1="26" x2="36" y2="30" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
   }
 }

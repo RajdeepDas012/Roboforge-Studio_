@@ -1,4 +1,5 @@
 export type PartCategory =
+  | 'custom-boards'
   | 'microcontrollers'
   | 'sensors'
   | 'actuators'
@@ -29,15 +30,22 @@ export type PartType =
   | 'bmp280'
   | 'mq2-gas'
   | 'tcs3200'
-  // Actuators (7)
+  | 'rplidar-a1'
+  | 'tof-vl53l0x'
+  | 'gps-neo6m'
+  | 'joystick-module'
+  // Actuators (10)
   | 'bo-motor-wheel'
   | 'sg90-servo'
+  | 'mg996r-servo'
   | 'brushless-rotor'
   | 'stepper-28byj'
   | 'vibration-motor'
   | 'piezo-buzzer'
   | 'water-pump'
-  // Electronics & Displays (11)
+  | 'robot-arm-4dof'
+  | 'robot-leg-3dof'
+  // Electronics & Displays (14)
   | 'lcd-16x2'
   | 'oled-ssd1306'
   | 'seven-seg'
@@ -48,10 +56,15 @@ export type PartType =
   | 'potentiometer'
   | 'slide-switch'
   | 'resistor-220'
+  | 'capacitor-electrolytic'
+  | 'mosfet-irfz44n'
+  | 'buzzer-active'
   | 'relay-5v'
-  // Drivers & Prototyping (5)
+  // Drivers & Prototyping (7)
   | 'l298n'
   | 'breadboard-half'
+  | 'breadboard-full'
+  | 'breadboard-mini'
   | 'uln2003'
   | 'pca9685'
   | 'pcf8574'
@@ -63,14 +76,18 @@ export type PartType =
   | 'solar-panel'
   | 'lm2596-buck'
   | 'usb-powerbank'
-  // Chassis & Mechanical (7)
+  // Chassis & Mechanical (9)
   | '4wd-chassis'
   | 'quad-chassis'
+  | 'robodog-chassis'
+  | 'hexapod-chassis'
   | 'alu-beam'
   | 'l-bracket'
   | 'ball-caster'
   | 'standoff-kit'
-  | 'mecanum-wheel';
+  | 'mecanum-wheel'
+  // User-created custom PCBs
+  | 'custom-pcb';
 
 export type McuPartType =
   | 'esp32'
@@ -108,6 +125,7 @@ export interface PlacedPart {
   label: string;
   position: [number, number, number];
   rotationY: number;
+  customBoardId?: string;
 }
 
 export interface WireConnection {
@@ -119,11 +137,18 @@ export interface WireConnection {
   color: string;
 }
 
-export type AppMode = 'build' | 'play';
+export type AppMode = 'build' | 'play' | 'pcb';
 export type BuildTool = 'select' | 'wire';
 export type CameraPreset = 'chase' | 'orbit' | 'fpv' | 'top';
-export type RightTab = 'code' | 'serial' | 'control' | 'assistant';
-export type PresetKey = 'car' | 'drone' | 'blank';
+export type RightTab = 'code' | 'serial' | 'analytics' | 'control' | 'assistant';
+export type PresetKey =
+  | 'car'
+  | 'drone'
+  | 'robodog'
+  | 'spider'
+  | 'arm-station'
+  | 'multi-swarm'
+  | 'blank';
 
 export interface TelemetrySnapshot {
   ultrasonicCm: number;

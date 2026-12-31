@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Cable,
   Camera,
+  CircuitBoard,
   Cloud,
   Compass,
   Eye,
@@ -21,12 +22,15 @@ import {
   RotateCcw,
   Square,
   Video,
+  Volume2,
+  VolumeX,
   Wrench,
 } from 'lucide-react';
 import { CloudModal } from './components/CloudModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LeftSidebar } from './components/LeftSidebar';
-import { RightSidebar } from './components/RightSidebar';
+import { PcbStudio } from './components/PcbStudio';
+import { RightSidebar, type AiBuildPlan } from './components/RightSidebar';
 import { Viewport3D } from './components/Viewport3D';
 import { useFirebaseAuth } from './firebase/FirebaseProvider';
 import type { SavedRobotProject } from './firebase/projects';
@@ -37,6 +41,12 @@ import {
   exportTelemetryCsv,
   getZoneName,
 } from './sim/csvExport';
+import {
+  createPcbTemplate,
+  loadSavedCustomPcbs,
+  persistCustomPcbs,
+} from './sim/pcbStorage';
+import type { CustomPcbDesign } from './types/pcb';
 import type {
   AppMode,
   BuildTool,
@@ -89,6 +99,8 @@ export default function App() {
   );
   const [cloudOpen, setCloudOpen] = useState(false);
   const [showTouchPad, setShowTouchPad] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundVolume, setSoundVolume] = useState(0.55);
 
   // Project / Robot state
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -97,9 +109,33 @@ export default function App() {
   const [parts, setParts] = useState<PlacedPart[]>(INITIAL_PRESET.components);
   const [wires, setWires] = useState<WireConnection[]>(INITIAL_PRESET.wires);
   const [code, setCode] = useState<string>(INITIAL_PRESET.code);
+  const [boardCodes, setBoardCodes] = useState<Record<string, string>>(() => {
+    const firstMcu = INITIAL_PRESET.components.find((p) => isMcuType(p.type));
+    if (INITIAL_PRESET.boardCodes) return INITIAL_PRESET.boardCodes;
+    return firstMcu ? { [firstMcu.id]: INITIAL_PRESET.code } : {};
+  });
+  const [activeMcuId, setActiveMcuId] = useState<string | null>(
+    () => INITIAL_PRESET.components.find((p) => isMcuType(p.type))?.id ?? null
+  );
+  const [uploadBoardNonce, setUploadBoardNonce] = useState<{ boardId: string; nonce: number } | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [detectedLanguage, setDetectedLanguage] = useState<'arduino-cpp' | 'hybrid-js'>('arduino-cpp');
   const [codeWarnings, setCodeWarnings] = useState<string[]>([]);
+
+  // Custom PCB Library & active PCB Lab design
+  const [customBoards, setCustomBoards] = useState<CustomPcbDesign[]>(() => {
+    const saved = loadSavedCustomPcbs();
+    if (saved.length > 0) return saved;
+    const starter = [
+      createPcbTemplate('motor-shield'),
+      createPcbTemplate('flight-controller'),
+    ];
+    persistCustomPcbs(starter);
+    return starter;
+  });
+  const [activePcbDesign, setActivePcbDesign] = useState<CustomPcbDesign>(
+    () => customBoards[0] ?? createPcbTemplate('motor-shield')
+  );
 
   // Interaction & simulation mode state
   const [mode, setMode] = useState<AppMode>('build');
@@ -156,13 +192,43 @@ export default function App() {
     setCodeWarnings(warnings);
   }, []);
 
+  const mcuParts = parts.filter((p) => isMcuType(p.type));
+  const resolvedActiveMcuId =
+    activeMcuId && mcuParts.some((m) => m.id === activeMcuId)
+      ? activeMcuId
+      : mcuParts[0]?.id ?? null;
+
   const activeBoardType: McuPartType =
-    (parts.find((p) => isMcuType(p.type))?.type as McuPartType | undefined) ?? 'esp32';
+    (mcuParts.find((p) => p.id === resolvedActiveMcuId)?.type as McuPartType | undefined) ?? 'esp32';
+
+  const handleCodeChange = useCallback((next: string) => {
+    setCode(next);
+    if (resolvedActiveMcuId) {
+      setBoardCodes((prev) => ({ ...prev, [resolvedActiveMcuId]: next }));
+    }
+  }, [resolvedActiveMcuId]);
+
+  const handleSelectMcu = useCallback((id: string) => {
+    setActiveMcuId(id);
+    setBoardCodes((prev) => {
+      if (prev[id] !== undefined) {
+        setCode(prev[id]);
+        return prev;
+      }
+      setCode(code);
+      return { ...prev, [id]: code };
+    });
+  }, [code]);
+
+  const handleUploadSingleBoard = useCallback((boardId: string) => {
+    setUploadBoardNonce((prev) => ({ boardId, nonce: (prev?.nonce ?? 0) + 1 }));
+    setRightTab('serial');
+  }, []);
 
   const handleChangeBoard = useCallback((nextType: McuPartType) => {
     const def = getPartDef(nextType);
     const validPinIds = new Set(def.pins.map((p) => p.id));
-    const existing = parts.find((p) => isMcuType(p.type));
+    const existing = parts.find((p) => p.id === resolvedActiveMcuId) ?? parts.find((p) => isMcuType(p.type));
     if (existing) {
       setParts((prev) =>
         prev.map((p) =>
@@ -179,10 +245,11 @@ export default function App() {
         })
       );
       setSelectedPartId(existing.id);
+      setActiveMcuId(existing.id);
     } else {
       const id = makeId(nextType.replace(/-/g, '_'));
       setParts((prev) =>
-        prev.length >= 40
+        prev.length >= 100
           ? prev
           : [
               ...prev,
@@ -196,10 +263,12 @@ export default function App() {
             ]
       );
       setSelectedPartId(id);
+      setActiveMcuId(id);
+      setBoardCodes((prev) => ({ ...prev, [id]: code }));
     }
     setPresetType('custom');
     pushSerial('info', `Target board switched to ${def.name}.`, telemetry.simTime);
-  }, [parts, pushSerial, telemetry.simTime]);
+  }, [parts, resolvedActiveMcuId, code, pushSerial, telemetry.simTime]);
 
   const resetRecording = useCallback(() => {
     telemetryHistoryRef.current = [];
@@ -239,12 +308,20 @@ export default function App() {
 
   const loadPreset = useCallback((key: PresetKey) => {
     const data = getPresetData(key);
+    const firstMcu = data.components.find((p) => isMcuType(p.type));
+    const nextBoardCodes: Record<string, string> = data.boardCodes
+      ? { ...data.boardCodes }
+      : firstMcu
+      ? { [firstMcu.id]: data.code }
+      : {};
     setProjectId(null);
     setProjectName(data.name);
     setPresetType(data.presetType);
     setParts(data.components);
     setWires(data.wires);
-    setCode(data.code);
+    setBoardCodes(nextBoardCodes);
+    setActiveMcuId(firstMcu?.id ?? null);
+    setCode(firstMcu ? nextBoardCodes[firstMcu.id] ?? data.code : data.code);
     setCodeError(null);
     setSelectedPartId(null);
     setPendingPin(null);
@@ -256,13 +333,74 @@ export default function App() {
     setFrameNonce((n) => n + 1);
   }, [resetRecording]);
 
+  const addBuildFromPreset = useCallback((key: PresetKey) => {
+    const data = getPresetData(key);
+    const maxX = parts.reduce((acc, p) => Math.max(acc, p.position[0]), -1.2);
+    const offsetX = parts.length === 0 ? 0 : Math.min(5.0, Math.round((maxX + 2.2) * 100) / 100);
+    const idMap = new Map<string, string>();
+    const existingIds = new Set(parts.map((p) => p.id));
+    const addedParts: PlacedPart[] = [];
+    for (const raw of data.components) {
+      if (parts.length + addedParts.length >= 100) break;
+      let nextId = raw.id;
+      while (existingIds.has(nextId)) {
+        nextId = makeId(raw.type.replace(/-/g, '_'));
+      }
+      existingIds.add(nextId);
+      idMap.set(raw.id, nextId);
+      addedParts.push({
+        ...raw,
+        id: nextId,
+        position: [
+          Math.round((raw.position[0] + offsetX) * 100) / 100,
+          raw.position[1],
+          raw.position[2],
+        ],
+      });
+    }
+    const addedWires: WireConnection[] = [];
+    for (const w of data.wires) {
+      if (wires.length + addedWires.length >= 180) break;
+      addedWires.push({
+        ...w,
+        id: makeId('w'),
+        fromPartId: idMap.get(w.fromPartId) ?? w.fromPartId,
+        toPartId: idMap.get(w.toPartId) ?? w.toPartId,
+      });
+    }
+    const newBoardCodes: Record<string, string> = {};
+    let firstAddedMcu: string | null = null;
+    for (const raw of data.components) {
+      if (!isMcuType(raw.type)) continue;
+      const mapped = idMap.get(raw.id);
+      if (!mapped) continue;
+      const src = data.boardCodes?.[raw.id] ?? data.code;
+      newBoardCodes[mapped] = src;
+      if (!firstAddedMcu) firstAddedMcu = mapped;
+    }
+    setParts((prev) => [...prev, ...addedParts]);
+    setWires((prev) => [...prev, ...addedWires]);
+    setBoardCodes((prev) => ({ ...prev, ...newBoardCodes }));
+    if (firstAddedMcu) {
+      setActiveMcuId(firstAddedMcu);
+      setCode(newBoardCodes[firstAddedMcu]);
+    }
+    setPresetType('custom');
+    setMode('build');
+    setFrameNonce((n) => n + 1);
+    pushSerial('info', `Added "${data.name}" side-by-side (+${addedParts.length} parts).`, 0);
+  }, [parts, wires, pushSerial]);
+
   const handleLoadCloudProject = useCallback((proj: SavedRobotProject) => {
+    const firstMcu = proj.components.find((p) => isMcuType(p.type));
     setProjectId(proj.id);
     setProjectName(proj.name);
     setPresetType(proj.presetType);
     setParts(proj.components);
     setWires(proj.wires);
     setCode(proj.code);
+    setBoardCodes(firstMcu ? { [firstMcu.id]: proj.code } : {});
+    setActiveMcuId(firstMcu?.id ?? null);
     setCodeError(null);
     setSelectedPartId(null);
     setPendingPin(null);
@@ -281,12 +419,132 @@ export default function App() {
       ? [customPos[0], def.defaultMountHeight, customPos[2]]
       : [Math.round(offset * 100) / 100, def.defaultMountHeight, 0];
     setParts((prev) => {
-      if (prev.length >= 40) return prev;
+      if (prev.length >= 100) return prev;
       return [...prev, { id, type, label: def.name.split(' ')[0], position, rotationY: 0 }];
     });
+    if (isMcuType(type)) {
+      const starter = `// ${def.name} Node\nvoid setup() {\n  Serial.begin(115200);\n  Serial.println("${def.name} ready.");\n}\n\nvoid loop() {\n  var msg = readMsg("bus");\n  if (msg) Serial.println("RX: " + msg);\n}\n`;
+      setBoardCodes((prev) => ({ ...prev, [id]: starter }));
+      setActiveMcuId(id);
+      setCode(starter);
+    }
     setSelectedPartId(id);
     setPresetType('custom');
   }, [parts.length]);
+
+  const handleSaveCustomBoard = useCallback((board: CustomPcbDesign) => {
+    const updated: CustomPcbDesign = { ...board, updatedAt: Date.now() };
+    setCustomBoards((prev) => {
+      const idx = prev.findIndex((b) => b.id === updated.id);
+      const next =
+        idx >= 0
+          ? prev.map((b, i) => (i === idx ? updated : b))
+          : [updated, ...prev];
+      persistCustomPcbs(next);
+      return next;
+    });
+    setActivePcbDesign(updated);
+  }, []);
+
+  const handleDeleteCustomBoard = useCallback((boardId: string) => {
+    setCustomBoards((prev) => {
+      const next = prev.filter((b) => b.id !== boardId);
+      persistCustomPcbs(next);
+      return next;
+    });
+    setParts((prev) => prev.filter((p) => p.customBoardId !== boardId));
+  }, []);
+
+  const handleAddCustomBoardToRobot = useCallback((board: CustomPcbDesign) => {
+    // Ensure board is persisted in library so Viewport3D always resolves its geometry/texture
+    const updated: CustomPcbDesign = { ...board, updatedAt: Date.now() };
+    setCustomBoards((prev) => {
+      const idx = prev.findIndex((b) => b.id === updated.id);
+      const next =
+        idx >= 0
+          ? prev.map((b, i) => (i === idx ? updated : b))
+          : [updated, ...prev];
+      persistCustomPcbs(next);
+      return next;
+    });
+    setActivePcbDesign(updated);
+    const id = makeId('pcb');
+    setParts((prev) => {
+      if (prev.length >= 100) return prev;
+      return [
+        ...prev,
+        {
+          id,
+          type: 'custom-pcb',
+          customBoardId: updated.id,
+          label: updated.name.slice(0, 22) || 'Custom PCB',
+          position: [0, 0.44, 0],
+          rotationY: 0,
+        },
+      ];
+    });
+    setSelectedPartId(id);
+    setPresetType('custom');
+    setMode('build');
+    setFrameNonce((n) => n + 1);
+    pushSerial('info', `Added custom PCB "${updated.name}" to workbench.`, 0);
+  }, [pushSerial]);
+
+  const handleApplyAiBuildPlan = useCallback((plan: AiBuildPlan) => {
+    if (plan.actionMode === 'replace') {
+      const firstMcu = plan.components.find((p) => isMcuType(p.type));
+      setProjectId(null);
+      setProjectName(plan.projectName || 'AI Custom Build');
+      setPresetType(plan.presetType || 'custom');
+      setParts(plan.components.slice(0, 100));
+      setWires(plan.wires.slice(0, 180));
+      setActiveMcuId(firstMcu?.id ?? null);
+      setBoardCodes(firstMcu && plan.code ? { [firstMcu.id]: plan.code } : {});
+      setSelectedPartId(null);
+      setPendingPin(null);
+      setSerialLogs([]);
+      resetRecording();
+      setUltrasonicHistory(Array(32).fill(400));
+    } else {
+      const idMap = new Map<string, string>();
+      setParts((prev) => {
+        const existingIds = new Set(prev.map((p) => p.id));
+        const additions: PlacedPart[] = [];
+        for (const raw of plan.components) {
+          if (prev.length + additions.length >= 100) break;
+          let nextId = raw.id;
+          while (existingIds.has(nextId)) {
+            nextId = makeId(raw.type.replace(/-/g, '_'));
+          }
+          existingIds.add(nextId);
+          idMap.set(raw.id, nextId);
+          additions.push({ ...raw, id: nextId });
+        }
+        return [...prev, ...additions];
+      });
+      setWires((prev) => {
+        const additions: WireConnection[] = [];
+        for (const w of plan.wires) {
+          if (prev.length + additions.length >= 180) break;
+          const fromPartId = idMap.get(w.fromPartId) ?? w.fromPartId;
+          const toPartId = idMap.get(w.toPartId) ?? w.toPartId;
+          additions.push({ ...w, id: makeId('w'), fromPartId, toPartId });
+        }
+        return [...prev, ...additions];
+      });
+      if (plan.projectName) setProjectName(plan.projectName);
+      setPresetType(plan.presetType || 'custom');
+    }
+
+    if (plan.code && plan.code.trim()) {
+      setCode(plan.code);
+    }
+    setCodeError(null);
+    setMode('build');
+    setResetNonce((n) => n + 1);
+    setFrameNonce((n) => n + 1);
+    pushSerial('info', `AI Build applied: ${plan.projectName} (${plan.components.length} parts, ${plan.wires.length} wires).`, 0);
+  }, [pushSerial, resetRecording]);
 
   const handleMovePart = useCallback((id: string, pos: [number, number, number]) => {
     setParts((prev) => prev.map((p) => (p.id === id ? { ...p, position: pos } : p)));
@@ -300,7 +558,7 @@ export default function App() {
 
   const handleDuplicatePart = useCallback((id: string) => {
     setParts((prev) => {
-      if (prev.length >= 40) return prev;
+      if (prev.length >= 100) return prev;
       const src = prev.find((p) => p.id === id);
       if (!src) return prev;
       const copyId = makeId(src.type.replace(/-/g, '_'));
@@ -340,7 +598,7 @@ export default function App() {
       const color = fromPin?.defaultColor || '#f59e0b';
 
       setWires((cur) => {
-        if (cur.length >= 80) return cur;
+        if (cur.length >= 180) return cur;
         const exists = cur.some(
           (w) =>
             (w.fromPartId === prev.partId &&
@@ -451,14 +709,16 @@ export default function App() {
         <header className="h-12 shrink-0 px-3 border-b border-[#2a323e] bg-[#14181d] flex items-center justify-between gap-4">
           {/* Left: Brand Wordmark + Left Drawer Toggle */}
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setLeftOpen((v) => !v)}
-              title={leftOpen ? 'Hide Components' : 'Show Components'}
-              className="p-1.5 rounded hover:bg-[#232a34] text-[#98a6b8] hover:text-[#eef2f6] cursor-pointer"
-            >
-              {leftOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
-            </button>
+            {mode !== 'pcb' && (
+              <button
+                type="button"
+                onClick={() => setLeftOpen((v) => !v)}
+                title={leftOpen ? 'Hide Components' : 'Show Components'}
+                className="p-1.5 rounded hover:bg-[#232a34] text-[#98a6b8] hover:text-[#eef2f6] cursor-pointer"
+              >
+                {leftOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+              </button>
+            )}
             <span className="font-display text-base font-semibold tracking-tight text-[#eef2f6] whitespace-nowrap shrink-0">
               RoboForge
             </span>
@@ -473,12 +733,34 @@ export default function App() {
                 const v = e.target.value as PresetKey | '';
                 if (v) loadPreset(v);
               }}
-              className="h-8 px-2.5 rounded-md bg-[#1c222a] border border-[#2a323e] text-xs text-[#eef2f6] cursor-pointer"
+              className="h-8 px-2.5 rounded-md bg-[#1c222a] border border-[#2a323e] text-xs text-[#eef2f6] cursor-pointer max-w-[190px]"
             >
               <option value="">Load Preset…</option>
-              <option value="car">Obstacle-Avoiding 4WD RoboCar</option>
-              <option value="drone">Quadcopter Drone (Alt Hold)</option>
+              <option value="car">4WD RoboCar (Avoid)</option>
+              <option value="drone">Quadcopter Drone</option>
+              <option value="robodog">AI Quadruped Robo-Dog</option>
+              <option value="spider">6-Leg Spider Hexapod</option>
+              <option value="arm-station">4-DOF Arm & Breadboard</option>
+              <option value="multi-swarm">Multi-Board Swarm (3×)</option>
               <option value="blank">Blank Workbench</option>
+            </select>
+            <select
+              aria-label="Add Build Side-by-Side"
+              value=""
+              onChange={(e) => {
+                const v = e.target.value as PresetKey | '';
+                if (v) addBuildFromPreset(v);
+              }}
+              className="hidden sm:block h-8 px-2 rounded-md bg-[#1c222a] border border-[#2a323e] text-xs text-[#38bdf8] cursor-pointer max-w-[116px]"
+              title="Append another build side-by-side so multiple boards can communicate"
+            >
+              <option value="">Add Build +</option>
+              <option value="car">+ 4WD Car</option>
+              <option value="drone">+ Drone</option>
+              <option value="robodog">+ Robo-Dog</option>
+              <option value="spider">+ Spider Bot</option>
+              <option value="arm-station">+ Arm Lab</option>
+              <option value="multi-swarm">+ 3-Node Swarm</option>
             </select>
 
             <div className="flex items-center p-0.5 rounded-md bg-[#1c222a] border border-[#2a323e] shrink-0">
@@ -505,6 +787,18 @@ export default function App() {
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>Play</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleMode('pcb')}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  mode === 'pcb'
+                    ? 'bg-[#2c3543] text-[#eef2f6]'
+                    : 'text-[#8594a6] hover:text-[#eef2f6]'
+                }`}
+              >
+                <CircuitBoard className="w-3.5 h-3.5 text-[#38bdf8]" />
+                <span>PCB Lab</span>
               </button>
             </div>
 
@@ -570,26 +864,44 @@ export default function App() {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => setRightOpen((v) => !v)}
-              title={rightOpen ? 'Hide Code & Telemetry' : 'Show Code & Telemetry'}
-              className="p-1.5 rounded hover:bg-[#232a34] text-[#98a6b8] hover:text-[#eef2f6] cursor-pointer"
-            >
-              {rightOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
-            </button>
+            {mode !== 'pcb' && (
+              <button
+                type="button"
+                onClick={() => setRightOpen((v) => !v)}
+                title={rightOpen ? 'Hide Code & Telemetry' : 'Show Code & Telemetry'}
+                className="p-1.5 rounded hover:bg-[#232a34] text-[#98a6b8] hover:text-[#eef2f6] cursor-pointer"
+              >
+                {rightOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
+              </button>
+            )}
           </div>
         </header>
 
-        {/* 3-PANEL IDE BODY */}
+        {/* WORKSPACE BODY: PCB LAB or 3-PANEL ROBOTICS IDE */}
+        {mode === 'pcb' ? (
+          <div className="relative flex-1 flex min-h-0 overflow-hidden">
+            <PcbStudio
+              savedBoards={customBoards}
+              activeDesign={activePcbDesign}
+              onChangeDesign={setActivePcbDesign}
+              onSaveBoard={handleSaveCustomBoard}
+              onDeleteBoard={handleDeleteCustomBoard}
+              onUseBoardIn3D={handleAddCustomBoardToRobot}
+            />
+          </div>
+        ) : (
         <div className="relative flex-1 flex min-h-0 overflow-hidden">
           {leftOpen && (
             <LeftSidebar
               mode={mode}
               parts={parts}
               wires={wires}
+              customBoards={customBoards}
               selectedPartId={selectedPartId}
               onAddPart={addPart}
+              onAddCustomBoard={handleAddCustomBoardToRobot}
+              onOpenPcbLab={() => toggleMode('pcb')}
+              onDeleteCustomBoard={handleDeleteCustomBoard}
               onSelectPart={setSelectedPartId}
               onRotatePart={handleRotatePart}
               onMovePart={handleMovePart}
@@ -607,6 +919,7 @@ export default function App() {
               cameraPreset={cameraPreset}
               parts={parts}
               wires={wires}
+              customBoards={customBoards}
               selectedPartId={selectedPartId}
               pendingPin={pendingPin}
               code={code}
@@ -623,6 +936,11 @@ export default function App() {
               onSerial={pushSerial}
               onCodeError={setCodeError}
               onCodeMeta={handleCodeMeta}
+              soundEnabled={soundEnabled}
+              soundVolume={soundVolume}
+              boardCodes={boardCodes}
+              activeMcuId={resolvedActiveMcuId}
+              uploadBoardNonce={uploadBoardNonce}
             />
 
             {/* Compact floating viewport tool bar (solid rgba, NO backdrop-filter over WebGL) */}
@@ -718,6 +1036,16 @@ export default function App() {
                     }`}
                   >
                     <Gamepad2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSoundEnabled((v) => !v)}
+                    title={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+                    className={`flex items-center gap-1 px-2 py-1 rounded text-xs whitespace-nowrap cursor-pointer ${
+                      soundEnabled ? 'text-[#e87d2a] hover:bg-[#232a34]' : 'text-[#8594a6] hover:bg-[#232a34]'
+                    }`}
+                  >
+                    {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                   </button>
                 </>
               )}
@@ -901,7 +1229,7 @@ export default function App() {
               activeTab={rightTab}
               onTabChange={setRightTab}
               code={code}
-              onCodeChange={setCode}
+              onCodeChange={handleCodeChange}
               codeError={codeError}
               onUploadAndRun={handleUploadAndRun}
               telemetry={telemetry}
@@ -921,9 +1249,21 @@ export default function App() {
               onExportTelemetryCsv={handleExportTelemetryCsv}
               onExportSerialCsv={handleExportSerialCsv}
               onExportCombinedCsv={handleExportCombinedCsv}
+              customBoards={customBoards}
+              onApplyBuildPlan={handleApplyAiBuildPlan}
+              telemetryHistoryRef={telemetryHistoryRef}
+              soundEnabled={soundEnabled}
+              soundVolume={soundVolume}
+              onToggleSound={() => setSoundEnabled((v) => !v)}
+              onVolumeChange={setSoundVolume}
+              mcuParts={mcuParts}
+              activeMcuId={resolvedActiveMcuId}
+              onSelectMcu={handleSelectMcu}
+              onUploadSingleBoard={handleUploadSingleBoard}
             />
           )}
         </div>
+        )}
 
         <CloudModal
           open={cloudOpen}

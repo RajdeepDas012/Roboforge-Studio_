@@ -3,10 +3,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildArena, type ArenaData } from '../sim/arena';
+import { RobotAudioSynth } from '../sim/audioSynth';
 import { getPartDef, isMcuType } from '../sim/catalog';
 import { compileRobotCode, type CompiledRobotProgram } from '../sim/codeRuntime';
 import { createPartMesh, type BuiltPartMesh } from '../sim/partFactory';
+import { buildCustomPcbMesh, getCustomPcbWiringPins } from '../sim/pcb3d';
 import { createProceduralTextures, type ProceduralTextureSet } from '../sim/textures';
+import type { CustomPcbDesign } from '../types/pcb';
 import type {
   AppMode,
   BuildTool,
@@ -40,6 +43,12 @@ export interface Viewport3DProps {
   onSerial: (level: 'info' | 'warn' | 'error', msg: string, simTime: number) => void;
   onCodeError: (err: string | null) => void;
   onCodeMeta?: (lang: 'arduino-cpp' | 'hybrid-js', warnings: string[]) => void;
+  customBoards?: CustomPcbDesign[];
+  soundEnabled?: boolean;
+  soundVolume?: number;
+  boardCodes?: Record<string, string>;
+  activeMcuId?: string | null;
+  uploadBoardNonce?: { boardId: string; nonce: number } | null;
 }
 
 // Pre-allocated module-level scratch math helpers (zero GC inside animation loop)
@@ -129,9 +138,12 @@ export function Viewport3D(props: Viewport3DProps) {
     applyMode: (mode: AppMode) => void;
     resetSimulation: () => void;
     recompileCode: () => void;
+    recompileSingleBoard: (boardId: string) => void;
     frameRobot: () => void;
     dropScreenToWorld: (clientX: number, clientY: number) => [number, number, number] | null;
     requestRender: () => void;
+    setAudio: (enabled: boolean, volume: number) => void;
+    unlockAudio: () => void;
   } | null>(null);
 
   useEffect(() => {
@@ -178,6 +190,13 @@ export function Viewport3D(props: Viewport3DProps) {
     const onContextRestored = () => setContextLost(false);
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
+    const audio = new RobotAudioSynth();
+    audio.setEnabled(propsRef.current.soundEnabled ?? true);
+    audio.setVolume(propsRef.current.soundVolume ?? 0.55);
+    const unlockAudioOnGesture = () => audio.unlock();
+    renderer.domElement.addEventListener('pointerdown', unlockAudioOnGesture);
+    window.addEventListener('keydown', unlockAudioOnGesture);
 
     const scene = new THREE.Scene();
     const buildBg = new THREE.Color('#181d25');
@@ -271,14 +290,14 @@ export function Viewport3D(props: Viewport3DProps) {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    const workbenchDisc = new THREE.Mesh(new THREE.CylinderGeometry(2.15, 2.22, 0.024, 48), workbenchMat);
+    const workbenchDisc = new THREE.Mesh(new THREE.CylinderGeometry(3.25, 3.32, 0.024, 56), workbenchMat);
     workbenchDisc.position.y = 0.012;
     workbenchDisc.receiveShadow = true;
     buildGroup.add(workbenchDisc);
 
     // Subtle build-plate perimeter ring
     const plateRing = new THREE.Mesh(
-      new THREE.RingGeometry(2.1, 2.15, 48),
+      new THREE.RingGeometry(3.18, 3.24, 56),
       new THREE.MeshBasicMaterial({ color: 0x4b5b70, side: THREE.DoubleSide })
     );
     plateRing.rotation.x = -Math.PI / 2;
@@ -393,10 +412,16 @@ export function Viewport3D(props: Viewport3DProps) {
         const fromPart = partMap.get(w.fromPartId);
         const toPart = partMap.get(w.toPartId);
         if (!fromPart || !toPart) continue;
-        const fromDef = getPartDef(fromPart.type);
-        const toDef = getPartDef(toPart.type);
-        const fromPin = fromDef.pins.find((p) => p.id === w.fromPinId);
-        const toPin = toDef.pins.find((p) => p.id === w.toPinId);
+        const { customBoards = [] } = propsRef.current;
+        const getPinsForPart = (part: PlacedPart) => {
+          if (part.type === 'custom-pcb' && part.customBoardId) {
+            const cb = customBoards.find((b) => b.id === part.customBoardId);
+            if (cb) return getCustomPcbWiringPins(cb, 0.01);
+          }
+          return getPartDef(part.type).pins;
+        };
+        const fromPin = getPinsForPart(fromPart).find((p) => p.id === w.fromPinId);
+        const toPin = getPinsForPart(toPart).find((p) => p.id === w.toPinId);
         if (!fromPin || !toPin) continue;
 
         const pStart = new THREE.Vector3(...fromPin.localPosition)
@@ -437,11 +462,20 @@ export function Viewport3D(props: Viewport3DProps) {
       pinHitObjects.length = 0;
       clearGroup(partsContainer, selectRing);
 
-      const { parts, selectedPartId, buildTool, pendingPin, mode } = propsRef.current;
+      const { parts, selectedPartId, buildTool, pendingPin, mode, customBoards = [] } = propsRef.current;
       const showPins = mode === 'build' && buildTool === 'wire';
 
       for (const p of parts) {
-        const built = createPartMesh(p.type, textures, isSoftwareGl);
+        const matchedCustomBoard =
+          p.type === 'custom-pcb' && p.customBoardId
+            ? customBoards.find((b) => b.id === p.customBoardId)
+            : undefined;
+        const built: BuiltPartMesh = matchedCustomBoard
+          ? (() => {
+              const { group } = buildCustomPcbMesh(matchedCustomBoard, 0.01, isSoftwareGl);
+              return { group, pinMarkers: new Map<string, THREE.Mesh>() };
+            })()
+          : createPartMesh(p.type, textures, isSoftwareGl);
         built.group.position.set(p.position[0], p.position[1], p.position[2]);
         built.group.rotation.y = p.rotationY;
 
@@ -452,8 +486,10 @@ export function Viewport3D(props: Viewport3DProps) {
         });
 
         // Pin markers (visible in Wire tool mode)
-        const def = getPartDef(p.type);
-        for (const pin of def.pins) {
+        const pins = matchedCustomBoard
+          ? getCustomPcbWiringPins(matchedCustomBoard, 0.01)
+          : getPartDef(p.type).pins;
+        for (const pin of pins) {
           const isPending = pendingPin?.partId === p.id && pendingPin?.pinId === pin.id;
           const mat = new THREE.MeshStandardMaterial({
             color: isPending ? 0xe87d2a : pin.defaultColor,
@@ -490,19 +526,18 @@ export function Viewport3D(props: Viewport3DProps) {
       requestRender();
     }
 
-    // Physics & Firmware State
+    // Physics & Multi-Board Firmware State
     let sim = createInitialSimState(propsRef.current.parts);
-    let compiled: CompiledRobotProgram = {
-      setup: () => {},
-      loop: () => {},
-      error: null,
-      warnings: [],
-      detectedLanguage: 'arduino-cpp',
-      getPinSnapshot: () => ({ pinValues: {}, lastDelayMs: 0 }),
-      consumeDelaySec: () => 0,
-    };
-    let loopErrored = false;
-    let delayRemainingSec = 0;
+    const commBus = new Map<string, string[]>();
+    const lastBusLog = new Map<string, number>();
+    interface BoardRuntime {
+      id: string;
+      label: string;
+      program: CompiledRobotProgram;
+      errored: boolean;
+      delaySec: number;
+    }
+    const compiledByBoard = new Map<string, BoardRuntime>();
     let lastTelemetryPush = 0;
     let frameId = 0;
     let renderBusy = false;
@@ -510,10 +545,8 @@ export function Viewport3D(props: Viewport3DProps) {
     let isDisposed = false;
     let lastFrameTime = performance.now();
 
-    function recompileCode() {
-      loopErrored = false;
-      delayRemainingSec = 0;
-      const api = {
+    function makeBoardApi(label: string, showPrefix: boolean) {
+      return {
         setMotorSpeed: (left: number, right: number) => {
           sim.motorLeft = Math.max(-100, Math.min(100, Number(left) || 0));
           sim.motorRight = Math.max(-100, Math.min(100, Number(right) || 0));
@@ -537,29 +570,125 @@ export function Viewport3D(props: Viewport3DProps) {
         readSpeed: () => sim.speedMs,
         readTime: () => sim.simTime,
         print: (...args: unknown[]) => {
-          propsRef.current.onSerial(
-            'info',
-            args.map((a) => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' '),
-            sim.simTime
-          );
+          const text = args.map((a) => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
+          propsRef.current.onSerial('info', showPrefix ? `[${label}] ${text}` : text, sim.simTime);
         },
       };
-      const mcuPartId = propsRef.current.parts.find((p) => isMcuType(p.type))?.id ?? null;
-      compiled = compileRobotCode(propsRef.current.code, api, {
+    }
+
+    function makeCommBusApi(senderLabel: string, multiBoard: boolean) {
+      return {
+        send: (channel: string, payload: unknown) => {
+          const ch = channel || 'default';
+          const str = typeof payload === 'object' ? JSON.stringify(payload) : String(payload ?? '');
+          let q = commBus.get(ch);
+          if (!q) {
+            q = [];
+            commBus.set(ch, q);
+          }
+          q.push(str);
+          if (q.length > 24) q.shift();
+          const last = lastBusLog.get(ch) ?? -99;
+          if (multiBoard && sim.simTime - last > 0.85) {
+            lastBusLog.set(ch, sim.simTime);
+            propsRef.current.onSerial('info', `[BUS:${ch}] ${senderLabel} → ${str}`, sim.simTime);
+          }
+        },
+        read: (channel: string) => {
+          const q = commBus.get(channel || 'default');
+          if (!q || q.length === 0) return '';
+          return q.shift() ?? '';
+        },
+        available: (channel: string) => commBus.get(channel || 'default')?.length ?? 0,
+      };
+    }
+
+    function compileBoard(
+      id: string,
+      label: string,
+      src: string,
+      multiBoard: boolean,
+      runSetup: boolean
+    ): BoardRuntime {
+      const api = makeBoardApi(label, multiBoard);
+      const bus = makeCommBusApi(label, multiBoard);
+      const program = compileRobotCode(src, api, {
         wires: propsRef.current.wires,
-        mcuPartId,
+        mcuPartId: id === '__default__' ? null : id,
         robotKind: sim.robotKind,
+        commBus: bus,
+        boardLabel: label,
       });
-      propsRef.current.onCodeError(compiled.error);
-      propsRef.current.onCodeMeta?.(compiled.detectedLanguage, compiled.warnings);
-      if (!compiled.error && propsRef.current.mode === 'play') {
+      const rt: BoardRuntime = { id, label, program, errored: false, delaySec: 0 };
+      if (!program.error && runSetup) {
         try {
-          compiled.setup();
+          program.setup();
         } catch (err) {
+          rt.errored = true;
           const msg = err instanceof Error ? err.message : String(err);
           propsRef.current.onCodeError(msg);
-          propsRef.current.onSerial('error', `setup() error: ${msg}`, sim.simTime);
+          propsRef.current.onSerial('error', `[${label}] setup() error: ${msg}`, sim.simTime);
         }
+      }
+      return rt;
+    }
+
+    function recompileCode() {
+      commBus.clear();
+      lastBusLog.clear();
+      compiledByBoard.clear();
+
+      const mcus = propsRef.current.parts.filter((p) => isMcuType(p.type));
+      const boardCodes = propsRef.current.boardCodes ?? {};
+      const runSetup = propsRef.current.mode === 'play';
+      const activeId = propsRef.current.activeMcuId ?? mcus[0]?.id ?? '__default__';
+
+      let reportedError: string | null = null;
+      let activeLang: 'arduino-cpp' | 'hybrid-js' = 'arduino-cpp';
+      let activeWarnings: string[] = [];
+
+      if (mcus.length === 0) {
+        const rt = compileBoard('__default__', 'MCU', propsRef.current.code, false, runSetup);
+        compiledByBoard.set('__default__', rt);
+        reportedError = rt.program.error;
+        activeLang = rt.program.detectedLanguage;
+        activeWarnings = rt.program.warnings;
+      } else {
+        const multi = mcus.length > 1;
+        for (const m of mcus) {
+          const src = boardCodes[m.id] ?? (m.id === activeId ? propsRef.current.code : propsRef.current.code);
+          const rt = compileBoard(m.id, m.label, src, multi, runSetup);
+          compiledByBoard.set(m.id, rt);
+          if (m.id === activeId) {
+            reportedError = rt.program.error;
+            activeLang = rt.program.detectedLanguage;
+            activeWarnings = rt.program.warnings;
+          } else if (rt.program.error && !reportedError) {
+            reportedError = `[${m.label}] ${rt.program.error}`;
+          }
+        }
+      }
+
+      propsRef.current.onCodeError(reportedError);
+      propsRef.current.onCodeMeta?.(activeLang, activeWarnings);
+    }
+
+    function recompileSingleBoard(boardId: string) {
+      const mcus = propsRef.current.parts.filter((p) => isMcuType(p.type));
+      const target = mcus.find((m) => m.id === boardId);
+      if (!target) {
+        recompileCode();
+        return;
+      }
+      const boardCodes = propsRef.current.boardCodes ?? {};
+      const src = boardCodes[boardId] ?? propsRef.current.code;
+      const multi = mcus.length > 1;
+      const rt = compileBoard(target.id, target.label, src, multi, propsRef.current.mode === 'play');
+      compiledByBoard.set(target.id, rt);
+      propsRef.current.onCodeError(rt.program.error);
+      propsRef.current.onCodeMeta?.(rt.program.detectedLanguage, rt.program.warnings);
+      if (!rt.program.error) {
+        propsRef.current.onSerial('info', `[${target.label}] Firmware uploaded.`, sim.simTime);
       }
     }
 
@@ -609,6 +738,7 @@ export function Viewport3D(props: Viewport3DProps) {
     function stepPhysics(dt: number) {
       sim.simTime += dt;
       sim.colliding = false;
+      let impactSpeed = 0;
 
       // Cast real 3D ultrasonic ray BEFORE running user firmware loop
       updateUltrasonicRaycast();
@@ -634,21 +764,24 @@ export function Viewport3D(props: Viewport3DProps) {
             THREE.MathUtils.clamp(base + p - r + y, 0, 100),
           ];
         }
-      } else if (!loopErrored) {
-        if (delayRemainingSec > 0) {
-          delayRemainingSec = Math.max(0, delayRemainingSec - dt);
-        } else {
-          try {
-            compiled.loop(dt);
-            const addedDelay = compiled.consumeDelaySec();
-            if (addedDelay > 0) delayRemainingSec += addedDelay;
-          } catch (err) {
-            loopErrored = true;
-            const msg = err instanceof Error ? err.message : String(err);
-            propsRef.current.onCodeError(msg);
-            propsRef.current.onSerial('error', `loop() error: ${msg}`, sim.simTime);
+      } else {
+        compiledByBoard.forEach((rt) => {
+          if (rt.errored) return;
+          if (rt.delaySec > 0) {
+            rt.delaySec = Math.max(0, rt.delaySec - dt);
+            return;
           }
-        }
+          try {
+            rt.program.loop(dt);
+            const addedDelay = rt.program.consumeDelaySec();
+            if (addedDelay > 0) rt.delaySec += addedDelay;
+          } catch (err) {
+            rt.errored = true;
+            const msg = err instanceof Error ? err.message : String(err);
+            propsRef.current.onCodeError(`[${rt.label}] ${msg}`);
+            propsRef.current.onSerial('error', `[${rt.label}] loop() error: ${msg}`, sim.simTime);
+          }
+        });
       }
 
       if (sim.robotKind === 'car') {
@@ -681,6 +814,7 @@ export function Viewport3D(props: Viewport3DProps) {
           const dSq = dx * dx + dz * dz;
           if (dSq < radius * radius) {
             sim.colliding = true;
+            impactSpeed = Math.max(impactSpeed, Math.hypot(sim.vx, sim.vz));
             const d = Math.sqrt(dSq) || 0.001;
             const nx = dx / d;
             const nz = dz / d;
@@ -754,7 +888,10 @@ export function Viewport3D(props: Viewport3DProps) {
         const groundY = arena.sampleGroundHeight(sim.x, sim.z) + 0.14;
         if (sim.y <= groundY) {
           sim.y = groundY;
-          if (sim.vy < -0.5) sim.colliding = true;
+          if (sim.vy < -0.5) {
+            sim.colliding = true;
+            impactSpeed = Math.max(impactSpeed, Math.abs(sim.vy));
+          }
           sim.vy = Math.max(0, sim.vy);
           sim.vx *= 0.85;
           sim.vz *= 0.85;
@@ -804,6 +941,7 @@ export function Viewport3D(props: Viewport3DProps) {
               sim.vx *= 0.78;
               sim.vz *= 0.78;
               sim.colliding = true;
+              impactSpeed = Math.max(impactSpeed, approach);
             }
           }
         }
@@ -903,6 +1041,21 @@ export function Viewport3D(props: Viewport3DProps) {
         b.mesh.rotation.set(b.tiltX, b.yaw, b.tiltZ);
       }
 
+      // Real-time Web Audio synthesizer update (motor/rotor whir, sonar pings, crashes)
+      audio.updateFrame({
+        active: propsRef.current.mode === 'play',
+        robotKind: sim.robotKind,
+        motorLeft: sim.motorLeft,
+        motorRight: sim.motorRight,
+        throttles: sim.throttles,
+        ultrasonicCm: sim.ultrasonicCm,
+        speedMs: sim.speedMs,
+        simTime: sim.simTime,
+      });
+      if (impactSpeed > 0.28) {
+        audio.playCollision(impactSpeed);
+      }
+
       // Sync robot root transform & animated sub-parts
       robotRoot.position.set(sim.x, sim.y, sim.z);
       robotRoot.rotation.order = 'YXZ';
@@ -913,6 +1066,8 @@ export function Viewport3D(props: Viewport3DProps) {
       (contactShadow.material as THREE.MeshBasicMaterial).opacity = heightFade;
 
       const { parts } = propsRef.current;
+      let legIdx = 0;
+      const walkAmp = Math.min(1, 0.25 + sim.speedMs * 0.42);
       for (const p of parts) {
         const built = partMeshes.get(p.id);
         if (!built) continue;
@@ -925,6 +1080,24 @@ export function Viewport3D(props: Viewport3DProps) {
         }
         if (built.servoHornPivot) {
           built.servoHornPivot.rotation.y = THREE.MathUtils.degToRad(sim.servoAngle - 90);
+        }
+        if (built.lidarPivot) {
+          built.lidarPivot.rotation.y += dt * 7.5;
+        }
+        if (built.legPivot) {
+          // Alternating diagonal trot (quadruped) or tripod gait (hexapod)
+          const phase = (legIdx % 2 === 0 ? 0 : Math.PI) + sim.simTime * (4.2 + sim.speedMs * 2.2);
+          built.legPivot.rotation.x = Math.sin(phase) * 0.28 * walkAmp;
+          if (built.legKneePivot) {
+            built.legKneePivot.rotation.x = -Math.max(0, Math.cos(phase)) * 0.34 * walkAmp;
+          }
+          legIdx++;
+        }
+        if (built.armBasePivot) {
+          built.armBasePivot.rotation.y = THREE.MathUtils.degToRad((sim.servoAngle - 90) * 1.1);
+        }
+        if (built.armShoulderPivot) {
+          built.armShoulderPivot.rotation.z = Math.sin(sim.simTime * 1.65) * 0.24;
         }
       }
 
@@ -1031,7 +1204,11 @@ export function Viewport3D(props: Viewport3DProps) {
           z: sim.z,
           robotKind: sim.robotKind,
           colliding: sim.colliding,
-          activePins: compiled.getPinSnapshot().pinValues,
+          activePins: (() => {
+            const activeId = propsRef.current.activeMcuId;
+            const rt = (activeId && compiledByBoard.get(activeId)) || compiledByBoard.values().next().value;
+            return rt ? rt.program.getPinSnapshot().pinValues : {};
+          })(),
         });
       }
     }
@@ -1066,6 +1243,7 @@ export function Viewport3D(props: Viewport3DProps) {
       frameId = 0;
       renderBusy = false;
       renderDirty = false;
+      audio.silenceContinuous();
     }
 
     function tickPlay() {
@@ -1112,7 +1290,8 @@ export function Viewport3D(props: Viewport3DProps) {
 
     function resetSimulation() {
       sim = createInitialSimState(propsRef.current.parts);
-      delayRemainingSec = 0;
+      commBus.clear();
+      lastBusLog.clear();
       arena.resetDynamicBoxes();
       robotRoot.position.set(0, sim.y, 0);
       robotRoot.rotation.set(0, 0, 0);
@@ -1126,6 +1305,11 @@ export function Viewport3D(props: Viewport3DProps) {
         if (built.wheelPivot) built.wheelPivot.rotation.set(0, 0, 0);
         if (built.propellerPivot) built.propellerPivot.rotation.set(0, 0, 0);
         if (built.servoHornPivot) built.servoHornPivot.rotation.set(0, 0, 0);
+        if (built.lidarPivot) built.lidarPivot.rotation.set(0, 0, 0);
+        if (built.legPivot) built.legPivot.rotation.set(0, 0, 0);
+        if (built.legKneePivot) built.legKneePivot.rotation.set(0, 0, 0);
+        if (built.armBasePivot) built.armBasePivot.rotation.set(0, 0, 0);
+        if (built.armShoulderPivot) built.armShoulderPivot.rotation.set(0, 0, 0);
       });
 
       if (propsRef.current.mode === 'play') {
@@ -1159,6 +1343,7 @@ export function Viewport3D(props: Viewport3DProps) {
         camera.updateProjectionMatrix();
         rebuildAssembly();
         resetSimulation();
+        audio.unlock();
         lastFrameTime = performance.now();
         if (isSoftwareGl) afterDraw(tickPlay);
         else frameId = requestAnimationFrame(tickPlay);
@@ -1268,8 +1453,8 @@ export function Viewport3D(props: Viewport3DProps) {
       _dragPlane.set(_up, -dragStartHeight);
       if (raycaster.ray.intersectPlane(_dragPlane, _vecA)) {
         const snap = propsRef.current.snapEnabled ? 0.1 : 0.01;
-        const nx = THREE.MathUtils.clamp(Math.round((_vecA.x + dragOffsetX) / snap) * snap, -2.5, 2.5);
-        const nz = THREE.MathUtils.clamp(Math.round((_vecA.z + dragOffsetZ) / snap) * snap, -2.5, 2.5);
+        const nx = THREE.MathUtils.clamp(Math.round((_vecA.x + dragOffsetX) / snap) * snap, -6.0, 6.0);
+        const nz = THREE.MathUtils.clamp(Math.round((_vecA.z + dragOffsetZ) / snap) * snap, -6.0, 6.0);
         const built = partMeshes.get(draggingPartId);
         if (built) {
           built.group.position.set(nx, dragStartHeight, nz);
@@ -1326,9 +1511,15 @@ export function Viewport3D(props: Viewport3DProps) {
       applyMode,
       resetSimulation,
       recompileCode,
+      recompileSingleBoard,
       frameRobot,
       dropScreenToWorld,
       requestRender,
+      setAudio: (enabled: boolean, volume: number) => {
+        audio.setEnabled(enabled);
+        audio.setVolume(volume);
+      },
+      unlockAudio: () => audio.unlock(),
     };
 
     // Initial scene setup (render frame 1 immediately so viewport is never blank on load)
@@ -1349,10 +1540,13 @@ export function Viewport3D(props: Viewport3DProps) {
       stopLoop();
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerdown', unlockAudioOnGesture);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      window.removeEventListener('keydown', unlockAudioOnGesture);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      audio.dispose();
       controls.dispose();
       partMeshes.forEach((b) => disposeMeshTree(b.group));
       disposeMeshTree(wiresContainer);
@@ -1370,7 +1564,7 @@ export function Viewport3D(props: Viewport3DProps) {
   // Reactive syncs
   useEffect(() => {
     engineRef.current?.rebuildAssembly();
-  }, [props.parts, props.wires, props.selectedPartId, props.buildTool, props.pendingPin]);
+  }, [props.parts, props.wires, props.selectedPartId, props.buildTool, props.pendingPin, props.customBoards]);
 
   useEffect(() => {
     engineRef.current?.applyMode(props.mode);
@@ -1387,6 +1581,16 @@ export function Viewport3D(props: Viewport3DProps) {
   useEffect(() => {
     if (props.frameNonce > 0) engineRef.current?.frameRobot();
   }, [props.frameNonce]);
+
+  useEffect(() => {
+    engineRef.current?.setAudio(props.soundEnabled ?? true, props.soundVolume ?? 0.55);
+  }, [props.soundEnabled, props.soundVolume]);
+
+  useEffect(() => {
+    if (props.uploadBoardNonce?.boardId) {
+      engineRef.current?.recompileSingleBoard(props.uploadBoardNonce.boardId);
+    }
+  }, [props.uploadBoardNonce]);
 
   const handleDragOver = (e: React.DragEvent) => {
     if (props.mode !== 'build') return;

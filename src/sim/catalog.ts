@@ -1,8 +1,9 @@
-import type { McuPartType, PartCategory, PartDefinition, PartType, PlacedPart, WireConnection } from '../types/robotics';
+import type { McuPartType, PartCategory, PartDefinition, PartType, PlacedPart, PresetKey, WireConnection } from '../types/robotics';
 
 import { EXTRA_PART_DEFINITIONS } from './partDefinitionsExtra';
 
 export const CATEGORY_LABELS: Record<PartCategory, string> = {
+  'custom-boards': 'Custom Boards',
   microcontrollers: 'Microcontrollers',
   sensors: 'Sensors',
   actuators: 'Actuators',
@@ -317,6 +318,23 @@ export const PART_CATALOG: PartDefinition[] = [
     ],
   },
   ...EXTRA_PART_DEFINITIONS,
+  {
+    type: 'custom-pcb',
+    name: 'Custom PCB Board',
+    category: 'custom-boards',
+    shortSpec: 'User Designed · 2-Layer',
+    description: 'Custom fabricated PCB created in PCB Lab with silkscreen, copper traces, and mounted components.',
+    defaultMountHeight: 0.44,
+    size: [0.64, 0.12, 0.46],
+    pins: [
+      { id: 'VCC', label: 'VCC', localPosition: [-0.28, 0.04, -0.13], kind: 'power', defaultColor: '#ef4444' },
+      { id: 'GND', label: 'GND', localPosition: [-0.28, 0.04, 0], kind: 'ground', defaultColor: '#1f2937' },
+      { id: 'IO1', label: 'IO1', localPosition: [-0.28, 0.04, 0.13], kind: 'signal', defaultColor: '#f59e0b' },
+      { id: 'IO2', label: 'IO2', localPosition: [0.28, 0.04, -0.13], kind: 'signal', defaultColor: '#3b82f6' },
+      { id: 'SDA', label: 'SDA', localPosition: [0.28, 0.04, 0], kind: 'signal', defaultColor: '#06b6d4' },
+      { id: 'SCL', label: 'SCL', localPosition: [0.28, 0.04, 0.13], kind: 'signal', defaultColor: '#eab308' },
+    ],
+  },
 ];
 
 export function isMcuType(type: PartType): type is McuPartType {
@@ -498,9 +516,209 @@ export interface RobotPresetData {
   components: PlacedPart[];
   wires: WireConnection[];
   code: string;
+  boardCodes?: Record<string, string>;
 }
 
-export function getPresetData(key: 'car' | 'drone' | 'blank'): RobotPresetData {
+const ROBODOG_NAV_CODE = `// Robo-Dog Navigation Brain (ESP32-S3) -> sends gait commands to STM32
+#define ENA_PIN 25
+#define ENB_PIN 33
+#define IN1_PIN 26
+#define IN2_PIN 27
+#define IN3_PIN 13
+#define IN4_PIN 15
+
+unsigned long lastTx = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(IN1_PIN, OUTPUT);
+  pinMode(IN2_PIN, OUTPUT);
+  pinMode(IN3_PIN, OUTPUT);
+  pinMode(IN4_PIN, OUTPUT);
+  Serial.println("ESP32-S3 LiDAR Nav online.");
+}
+
+void loop() {
+  long dist = readUltrasonic();
+  unsigned long now = millis();
+  if (dist < 130) {
+    digitalWrite(IN1_PIN, HIGH); digitalWrite(IN2_PIN, LOW);
+    digitalWrite(IN3_PIN, LOW);  digitalWrite(IN4_PIN, HIGH);
+    analogWrite(ENA_PIN, 155);   analogWrite(ENB_PIN, 155);
+    if (now - lastTx > 900) {
+      lastTx = now;
+      sendMsg("gait", "TURN:" + Math.round(dist) + "cm");
+      Serial.println("Obstacle " + Math.round(dist) + "cm -> TURN");
+    }
+  } else {
+    digitalWrite(IN1_PIN, HIGH); digitalWrite(IN2_PIN, LOW);
+    digitalWrite(IN3_PIN, HIGH); digitalWrite(IN4_PIN, LOW);
+    analogWrite(ENA_PIN, 175);   analogWrite(ENB_PIN, 175);
+    if (now - lastTx > 1400) {
+      lastTx = now;
+      sendMsg("gait", "TROT:" + Math.round(dist) + "cm");
+      Serial.println("Path clear -> TROT");
+    }
+  }
+}
+`;
+
+const ROBODOG_GAIT_CODE = `// Robo-Dog Gait Controller (STM32 Blue Pill) <- listens on 'gait' bus
+unsigned long lastBeat = 0;
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println("STM32 4-Leg Gait IK ready.");
+}
+
+void loop() {
+  var cmd = readMsg("gait");
+  if (cmd) {
+    Serial.println("RX gait=" + cmd);
+  }
+  unsigned long now = millis();
+  if (now - lastBeat > 2200) {
+    lastBeat = now;
+    setServoAngle(90 + sin(now * 0.002) * 35);
+    espNowSend("status", "IK_OK");
+  }
+}
+`;
+
+const SPIDER_GAIT_CODE = `// Spider Hexapod Tripod Gait (Arduino Mega 2560)
+#define ENA_PIN 5
+#define ENB_PIN 6
+#define IN1_PIN 8
+#define IN2_PIN 7
+#define IN3_PIN 9
+#define IN4_PIN 11
+
+unsigned long lastSend = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(IN1_PIN, OUTPUT);
+  pinMode(IN2_PIN, OUTPUT);
+  pinMode(IN3_PIN, OUTPUT);
+  pinMode(IN4_PIN, OUTPUT);
+  Serial.println("Hexapod 6-Leg Tripod Controller booted.");
+}
+
+void loop() {
+  long dist = readUltrasonic();
+  unsigned long now = millis();
+  if (dist < 120) {
+    digitalWrite(IN1_PIN, LOW);  digitalWrite(IN2_PIN, HIGH);
+    digitalWrite(IN3_PIN, HIGH); digitalWrite(IN4_PIN, LOW);
+    analogWrite(ENA_PIN, 145);   analogWrite(ENB_PIN, 145);
+  } else {
+    digitalWrite(IN1_PIN, HIGH); digitalWrite(IN2_PIN, LOW);
+    digitalWrite(IN3_PIN, HIGH); digitalWrite(IN4_PIN, LOW);
+    analogWrite(ENA_PIN, 150);   analogWrite(ENB_PIN, 150);
+  }
+  if (now - lastSend > 1300) {
+    lastSend = now;
+    sendMsg("telemetry", "HEX dist=" + Math.round(dist) + "cm");
+  }
+}
+`;
+
+const SPIDER_BRIDGE_CODE = `// Spider Wi-Fi Telemetry Bridge (ESP32-C3 SuperMini)
+void setup() {
+  Serial.begin(115200);
+  Serial.println("ESP32-C3 Telemetry Bridge listening.");
+}
+
+void loop() {
+  var msg = readMsg("telemetry");
+  if (msg) {
+    Serial.println("TX WiFi -> " + msg);
+  }
+}
+`;
+
+const ARM_STATION_CODE = `// 4-DOF Robot Arm & Full Breadboard Lab (Arduino Uno R3)
+#include <Servo.h>
+
+Servo armServo;
+unsigned long lastLog = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(8, OUTPUT);
+  armServo.attach(9);
+  Serial.println("Arm Station + 830pt Breadboard Lab ready.");
+}
+
+void loop() {
+  unsigned long now = millis();
+  float angle = 90 + sin(now * 0.0014) * 65;
+  armServo.write(angle);
+  if (now - lastLog > 1600) {
+    lastLog = now;
+    Serial.println("Arm sweep angle=" + Math.round(angle) + " deg");
+    sendMsg("arm_pos", Math.round(angle));
+  }
+}
+`;
+
+const SWARM_MASTER_CODE = `// Build 1: Coordinator Node (ESP32-S3 + LiDAR + OLED)
+unsigned long lastPing = 0;
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println("Coordinator ESP32-S3 online.");
+}
+
+void loop() {
+  unsigned long now = millis();
+  if (now - lastPing > 1200) {
+    lastPing = now;
+    long d = readUltrasonic();
+    sendMsg("sensor_req", "SCAN");
+    sendMsg("arm_cmd", d < 180 ? "WAVE" : "IDLE");
+    Serial.println("Broadcast SCAN | arm=" + (d < 180 ? "WAVE" : "IDLE"));
+  }
+  var reply = readMsg("sensor_ack");
+  if (reply) {
+    Serial.println("ACK <- " + reply);
+  }
+}
+`;
+
+const SWARM_SENSOR_CODE = `// Build 2: Sensor Node (Arduino Uno + HC-SR04 + Mini Breadboard)
+void setup() {
+  Serial.begin(115200);
+  Serial.println("Sensor Node Uno online.");
+}
+
+void loop() {
+  var req = readMsg("sensor_req");
+  if (req) {
+    long dist = readUltrasonic();
+    sendMsg("sensor_ack", "UNO:" + Math.round(dist) + "cm");
+    Serial.println("Measured " + Math.round(dist) + "cm -> replied");
+  }
+}
+`;
+
+const SWARM_ACTUATOR_CODE = `// Build 3: Actuator Node (Raspberry Pi Pico + 4-DOF Arm + RGB LED)
+void setup() {
+  Serial.begin(115200);
+  Serial.println("Actuator Node Pico online.");
+}
+
+void loop() {
+  unsigned long now = millis();
+  var cmd = readMsg("arm_cmd");
+  if (cmd) {
+    Serial.println("Arm task: " + cmd);
+  }
+  setServoAngle(90 + sin(now * 0.0022) * 55);
+}
+`;
+
+export function getPresetData(key: PresetKey): RobotPresetData {
   if (key === 'car') {
     const components: PlacedPart[] = [
       { id: 'chassis_1', type: '4wd-chassis', label: '4WD Frame', position: [0, 0.22, 0], rotationY: 0 },
@@ -564,6 +782,184 @@ export function getPresetData(key: 'car' | 'drone' | 'blank'): RobotPresetData {
       components,
       wires,
       code: DRONE_PRESET_CODE,
+    };
+  }
+
+  if (key === 'robodog') {
+    const components: PlacedPart[] = [
+      { id: 'dog_chassis', type: 'robodog-chassis', label: 'Robo-Dog Body', position: [0, 0.42, 0], rotationY: 0 },
+      { id: 'leg_fl', type: 'robot-leg-3dof', label: 'Leg FL', position: [-0.66, 0.42, -0.58], rotationY: 0 },
+      { id: 'leg_fr', type: 'robot-leg-3dof', label: 'Leg FR', position: [0.66, 0.42, -0.58], rotationY: Math.PI },
+      { id: 'leg_rl', type: 'robot-leg-3dof', label: 'Leg RL', position: [-0.66, 0.42, 0.58], rotationY: 0 },
+      { id: 'leg_rr', type: 'robot-leg-3dof', label: 'Leg RR', position: [0.66, 0.42, 0.58], rotationY: Math.PI },
+      { id: 'lidar_1', type: 'rplidar-a1', label: 'RPLiDAR A1', position: [0, 0.66, -0.45], rotationY: 0 },
+      { id: 'mcu_1', type: 'esp32-s3', label: 'ESP32-S3 Brain', position: [0, 0.66, 0.06], rotationY: 0 },
+      { id: 'mcu_2', type: 'stm32-bluepill', label: 'STM32 Gait', position: [0, 0.66, 0.64], rotationY: 0 },
+      { id: 'oled_1', type: 'oled-ssd1306', label: 'Status OLED', position: [-0.3, 0.66, -0.18], rotationY: 0 },
+      { id: 'batt_1', type: 'lipo-battery', label: 'LiPo 3S', position: [0, 0.36, 0.08], rotationY: 0 },
+    ];
+    const wires: WireConnection[] = [
+      { id: 'rd1', fromPartId: 'batt_1', fromPinId: 'POS', toPartId: 'dog_chassis', toPinId: 'PDB+', color: '#ef4444' },
+      { id: 'rd2', fromPartId: 'batt_1', fromPinId: 'NEG', toPartId: 'dog_chassis', toPinId: 'PDB-', color: '#1f2937' },
+      { id: 'rd3', fromPartId: 'mcu_1', fromPinId: '3V3', toPartId: 'oled_1', toPinId: 'VCC', color: '#ef4444' },
+      { id: 'rd4', fromPartId: 'mcu_1', fromPinId: 'G12', toPartId: 'lidar_1', toPinId: 'TX', color: '#3b82f6' },
+      { id: 'rd5', fromPartId: 'mcu_1', fromPinId: 'G14', toPartId: 'lidar_1', toPinId: 'RX', color: '#10b981' },
+      { id: 'rd6', fromPartId: 'mcu_1', fromPinId: 'G26', toPartId: 'mcu_2', toPinId: 'G12', color: '#f59e0b' },
+      { id: 'rd7', fromPartId: 'mcu_1', fromPinId: 'G27', toPartId: 'mcu_2', toPinId: 'G14', color: '#a855f7' },
+      { id: 'rd8', fromPartId: 'mcu_2', fromPinId: 'G12', toPartId: 'leg_fl', toPinId: 'HIP', color: '#f59e0b' },
+      { id: 'rd9', fromPartId: 'mcu_2', fromPinId: 'G14', toPartId: 'leg_fr', toPinId: 'HIP', color: '#3b82f6' },
+      { id: 'rd10', fromPartId: 'mcu_2', fromPinId: 'G26', toPartId: 'leg_rl', toPinId: 'HIP', color: '#10b981' },
+      { id: 'rd11', fromPartId: 'mcu_2', fromPinId: 'G27', toPartId: 'leg_rr', toPinId: 'HIP', color: '#eab308' },
+    ];
+    return {
+      name: 'AI Quadruped Robo-Dog (Dual MCU)',
+      presetType: 'car',
+      components,
+      wires,
+      code: ROBODOG_NAV_CODE,
+      boardCodes: {
+        mcu_1: ROBODOG_NAV_CODE,
+        mcu_2: ROBODOG_GAIT_CODE,
+      },
+    };
+  }
+
+  if (key === 'spider') {
+    const legAngles = [0, 60, 120, 180, 240, 300];
+    const legParts: PlacedPart[] = legAngles.map((deg, idx) => {
+      const rad = (deg * Math.PI) / 180;
+      const r = 0.88;
+      return {
+        id: `sleg_${idx + 1}`,
+        type: 'robot-leg-3dof',
+        label: `Spider Leg ${idx + 1}`,
+        position: [Math.round(Math.cos(rad) * r * 100) / 100, 0.38, Math.round(Math.sin(rad) * r * 100) / 100],
+        rotationY: -rad,
+      };
+    });
+    const components: PlacedPart[] = [
+      { id: 'hex_chassis', type: 'hexapod-chassis', label: 'Hexapod Core', position: [0, 0.38, 0], rotationY: 0 },
+      ...legParts,
+      { id: 'mcu_1', type: 'arduino-mega', label: 'Mega Gait Brain', position: [0, 0.56, 0.08], rotationY: 0 },
+      { id: 'mcu_2', type: 'esp32-c3', label: 'C3 Wi-Fi Node', position: [0.34, 0.56, -0.34], rotationY: 0 },
+      { id: 'imu_1', type: 'mpu6050', label: 'MPU6050 IMU', position: [-0.34, 0.56, -0.34], rotationY: 0 },
+      { id: 'ring_1', type: 'neopixel-ring', label: 'NeoPixel Ring', position: [0, 0.62, -0.45], rotationY: 0 },
+      { id: 'sonar_1', type: 'hc-sr04', label: 'HC-SR04 Front', position: [0, 0.54, -0.78], rotationY: 0 },
+      { id: 'batt_1', type: 'lipo-battery', label: 'LiPo 3S Pack', position: [0, 0.28, 0], rotationY: 0 },
+    ];
+    const wires: WireConnection[] = [
+      { id: 'sp1', fromPartId: 'batt_1', fromPinId: 'POS', toPartId: 'hex_chassis', toPinId: 'PDB+', color: '#ef4444' },
+      { id: 'sp2', fromPartId: 'batt_1', fromPinId: 'NEG', toPartId: 'hex_chassis', toPinId: 'PDB-', color: '#1f2937' },
+      { id: 'sp3', fromPartId: 'mcu_1', fromPinId: 'G12', toPartId: 'sleg_1', toPinId: 'HIP', color: '#f59e0b' },
+      { id: 'sp4', fromPartId: 'mcu_1', fromPinId: 'G14', toPartId: 'sleg_2', toPinId: 'HIP', color: '#3b82f6' },
+      { id: 'sp5', fromPartId: 'mcu_1', fromPinId: 'G26', toPartId: 'sleg_3', toPinId: 'HIP', color: '#10b981' },
+      { id: 'sp6', fromPartId: 'mcu_1', fromPinId: 'G27', toPartId: 'sleg_4', toPinId: 'HIP', color: '#a855f7' },
+      { id: 'sp7', fromPartId: 'mcu_1', fromPinId: 'G32', toPartId: 'sleg_5', toPinId: 'HIP', color: '#06b6d4' },
+      { id: 'sp8', fromPartId: 'mcu_1', fromPinId: 'G33', toPartId: 'sleg_6', toPinId: 'HIP', color: '#eab308' },
+      { id: 'sp9', fromPartId: 'mcu_1', fromPinId: '3V3', toPartId: 'imu_1', toPinId: 'VCC', color: '#ef4444' },
+      { id: 'sp10', fromPartId: 'mcu_1', fromPinId: 'G26', toPartId: 'mcu_2', toPinId: 'G12', color: '#06b6d4' },
+      { id: 'sp11', fromPartId: 'mcu_2', fromPinId: '3V3', toPartId: 'ring_1', toPinId: 'VCC', color: '#ef4444' },
+      { id: 'sp12', fromPartId: 'mcu_1', fromPinId: 'G12', toPartId: 'sonar_1', toPinId: 'TRIG', color: '#3b82f6' },
+    ];
+    return {
+      name: '6-Leg Spider Hexapod Bot (Dual MCU)',
+      presetType: 'car',
+      components,
+      wires,
+      code: SPIDER_GAIT_CODE,
+      boardCodes: {
+        mcu_1: SPIDER_GAIT_CODE,
+        mcu_2: SPIDER_BRIDGE_CODE,
+      },
+    };
+  }
+
+  if (key === 'arm-station') {
+    const components: PlacedPart[] = [
+      { id: 'arm_1', type: 'robot-arm-4dof', label: '4-DOF Arm', position: [-0.62, 0.22, -0.22], rotationY: 0 },
+      { id: 'bb_1', type: 'breadboard-full', label: '830pt Breadboard', position: [0.42, 0.22, 0.16], rotationY: 0 },
+      { id: 'mcu_1', type: 'arduino-uno', label: 'Arduino Uno R3', position: [0.42, 0.24, -0.56], rotationY: 0 },
+      { id: 'joy_1', type: 'joystick-module', label: 'Joystick KY-023', position: [-0.62, 0.22, 0.54], rotationY: 0 },
+      { id: 'oled_1', type: 'oled-ssd1306', label: 'OLED Display', position: [-0.14, 0.24, -0.56], rotationY: 0 },
+      { id: 'pot_1', type: 'potentiometer', label: 'Speed Pot', position: [0.1, 0.31, 0.14], rotationY: 0 },
+      { id: 'relay_1', type: 'relay-5v', label: '5V Relay', position: [0.82, 0.31, 0.14], rotationY: 0 },
+      { id: 'led_1', type: 'led-red', label: 'Status LED', position: [0.34, 0.31, 0.08], rotationY: 0 },
+      { id: 'res_1', type: 'resistor-220', label: '220Ω Resistor', position: [0.5, 0.31, 0.08], rotationY: 0 },
+      { id: 'buz_1', type: 'buzzer-active', label: 'Active Buzzer', position: [0.64, 0.31, 0.24], rotationY: 0 },
+      { id: 'cap_1', type: 'capacitor-electrolytic', label: '1000µF Cap', position: [-0.04, 0.31, 0.26], rotationY: 0 },
+    ];
+    const wires: WireConnection[] = [
+      { id: 'aw1', fromPartId: 'mcu_1', fromPinId: '3V3', toPartId: 'bb_1', toPinId: 'VCC', color: '#ef4444' },
+      { id: 'aw2', fromPartId: 'mcu_1', fromPinId: 'GND', toPartId: 'bb_1', toPinId: 'GND', color: '#1f2937' },
+      { id: 'aw3', fromPartId: 'mcu_1', fromPinId: 'G12', toPartId: 'arm_1', toPinId: 'S1', color: '#f59e0b' },
+      { id: 'aw4', fromPartId: 'mcu_1', fromPinId: 'G14', toPartId: 'arm_1', toPinId: 'S2', color: '#3b82f6' },
+      { id: 'aw5', fromPartId: 'mcu_1', fromPinId: 'G26', toPartId: 'arm_1', toPinId: 'S3', color: '#10b981' },
+      { id: 'aw6', fromPartId: 'bb_1', fromPinId: 'VCC', toPartId: 'arm_1', toPinId: 'VCC', color: '#ef4444' },
+      { id: 'aw7', fromPartId: 'bb_1', fromPinId: 'GND', toPartId: 'arm_1', toPinId: 'GND', color: '#1f2937' },
+      { id: 'aw8', fromPartId: 'mcu_1', fromPinId: 'G27', toPartId: 'joy_1', toPinId: 'VRX', color: '#f59e0b' },
+      { id: 'aw9', fromPartId: 'mcu_1', fromPinId: '3V3', toPartId: 'oled_1', toPinId: 'VCC', color: '#ef4444' },
+      { id: 'aw10', fromPartId: 'bb_1', fromPinId: 'SIG1', toPartId: 'led_1', toPinId: 'A', color: '#ef4444' },
+      { id: 'aw11', fromPartId: 'led_1', fromPinId: 'K', toPartId: 'res_1', toPinId: 'A', color: '#f59e0b' },
+      { id: 'aw12', fromPartId: 'bb_1', fromPinId: 'SIG2', toPartId: 'buz_1', toPinId: 'IO', color: '#a855f7' },
+      { id: 'aw13', fromPartId: 'bb_1', fromPinId: 'SIG3', toPartId: 'relay_1', toPinId: 'IN', color: '#3b82f6' },
+      { id: 'aw14', fromPartId: 'bb_1', fromPinId: 'VCC', toPartId: 'cap_1', toPinId: 'POS', color: '#ef4444' },
+    ];
+    return {
+      name: '4-DOF Robot Arm & Breadboard Lab',
+      presetType: 'custom',
+      components,
+      wires,
+      code: ARM_STATION_CODE,
+      boardCodes: { mcu_1: ARM_STATION_CODE },
+    };
+  }
+
+  if (key === 'multi-swarm') {
+    const components: PlacedPart[] = [
+      // Build 1 (Left): ESP32-S3 Coordinator + LiDAR + OLED
+      { id: 'mcu_1', type: 'esp32-s3', label: 'Coordinator S3', position: [-1.45, 0.24, 0], rotationY: 0 },
+      { id: 'lidar_1', type: 'rplidar-a1', label: 'RPLiDAR A1', position: [-1.45, 0.24, -0.68], rotationY: 0 },
+      { id: 'oled_1', type: 'oled-ssd1306', label: 'Hub OLED', position: [-1.45, 0.24, 0.58], rotationY: 0 },
+      // Build 2 (Center): Arduino Uno Sensor Node + Mini Breadboard + Ultrasonic + Buzzer
+      { id: 'mcu_2', type: 'arduino-uno', label: 'Sensor Uno', position: [0, 0.24, 0.14], rotationY: 0 },
+      { id: 'bb_mini', type: 'breadboard-mini', label: 'Mini Breadboard', position: [0, 0.24, -0.48], rotationY: 0 },
+      { id: 'sonar_1', type: 'hc-sr04', label: 'HC-SR04 Node', position: [0, 0.34, -0.82], rotationY: 0 },
+      { id: 'buz_1', type: 'buzzer-active', label: 'Alert Buzzer', position: [0.22, 0.32, -0.48], rotationY: 0 },
+      // Build 3 (Right): RPi Pico Actuator Node + 4-DOF Arm + RGB LED + MOSFET
+      { id: 'mcu_3', type: 'rpi-pico', label: 'Actuator Pico', position: [1.45, 0.24, 0.34], rotationY: 0 },
+      { id: 'arm_1', type: 'robot-arm-4dof', label: '4-DOF Arm', position: [1.45, 0.22, -0.36], rotationY: 0 },
+      { id: 'rgb_1', type: 'led-rgb', label: 'Status RGB', position: [1.14, 0.24, 0.34], rotationY: 0 },
+      { id: 'mos_1', type: 'mosfet-irfz44n', label: 'IRFZ44N FET', position: [1.74, 0.24, 0.34], rotationY: 0 },
+    ];
+    const wires: WireConnection[] = [
+      // Inter-board bus links
+      { id: 'sw1', fromPartId: 'mcu_1', fromPinId: 'G26', toPartId: 'mcu_2', toPinId: 'G12', color: '#f59e0b' },
+      { id: 'sw2', fromPartId: 'mcu_1', fromPinId: 'G27', toPartId: 'mcu_3', toPinId: 'G12', color: '#06b6d4' },
+      { id: 'sw3', fromPartId: 'mcu_2', fromPinId: 'GND', toPartId: 'mcu_1', toPinId: 'GND', color: '#1f2937' },
+      { id: 'sw4', fromPartId: 'mcu_3', fromPinId: 'GND', toPartId: 'mcu_2', toPinId: 'GND', color: '#1f2937' },
+      // Node 1 peripherals
+      { id: 'sw5', fromPartId: 'mcu_1', fromPinId: 'G12', toPartId: 'lidar_1', toPinId: 'TX', color: '#3b82f6' },
+      { id: 'sw6', fromPartId: 'mcu_1', fromPinId: '3V3', toPartId: 'oled_1', toPinId: 'VCC', color: '#ef4444' },
+      // Node 2 peripherals
+      { id: 'sw7', fromPartId: 'mcu_2', fromPinId: 'G14', toPartId: 'sonar_1', toPinId: 'TRIG', color: '#10b981' },
+      { id: 'sw8', fromPartId: 'mcu_2', fromPinId: '3V3', toPartId: 'sonar_1', toPinId: 'VCC', color: '#ef4444' },
+      { id: 'sw9', fromPartId: 'bb_mini', fromPinId: 'A2', toPartId: 'buz_1', toPinId: 'IO', color: '#a855f7' },
+      // Node 3 peripherals
+      { id: 'sw10', fromPartId: 'mcu_3', fromPinId: 'G14', toPartId: 'arm_1', toPinId: 'S1', color: '#f59e0b' },
+      { id: 'sw11', fromPartId: 'mcu_3', fromPinId: 'G26', toPartId: 'rgb_1', toPinId: 'G', color: '#10b981' },
+      { id: 'sw12', fromPartId: 'mcu_3', fromPinId: 'G27', toPartId: 'mos_1', toPinId: 'G', color: '#3b82f6' },
+    ];
+    return {
+      name: 'Multi-Board Swarm (3 Communicating Builds)',
+      presetType: 'custom',
+      components,
+      wires,
+      code: SWARM_MASTER_CODE,
+      boardCodes: {
+        mcu_1: SWARM_MASTER_CODE,
+        mcu_2: SWARM_SENSOR_CODE,
+        mcu_3: SWARM_ACTUATOR_CODE,
+      },
     };
   }
 

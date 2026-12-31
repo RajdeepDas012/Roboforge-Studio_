@@ -41,7 +41,15 @@ export function createExtraPartMesh(
   type: PartType,
   textures: ProceduralTextureSet,
   group: THREE.Group
-): { wheelPivot?: THREE.Group; propellerPivot?: THREE.Group } {
+): {
+  wheelPivot?: THREE.Group;
+  propellerPivot?: THREE.Group;
+  lidarPivot?: THREE.Group;
+  legPivot?: THREE.Group;
+  legKneePivot?: THREE.Group;
+  armBasePivot?: THREE.Group;
+  armShoulderPivot?: THREE.Group;
+} {
   const brassMat = new THREE.MeshStandardMaterial({ color: 0xc89d46, metalness: 0.9, roughness: 0.26 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0xc9d1d9, metalness: 0.92, roughness: 0.22 });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, metalness: 0.45, roughness: 0.45 });
@@ -50,9 +58,17 @@ export function createExtraPartMesh(
   const pcbBlue = new THREE.MeshStandardMaterial({ color: 0x15528a, roughness: 0.42, metalness: 0.14 });
   const pcbGreen = new THREE.MeshStandardMaterial({ color: 0x165b36, roughness: 0.42, metalness: 0.12 });
   const pcbBlack = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.38, metalness: 0.18 });
+  const pcbPurple = new THREE.MeshStandardMaterial({ color: 0x4c1d95, roughness: 0.38, metalness: 0.16 });
+  const amberMat = new THREE.MeshStandardMaterial({ color: 0xe87d2a, roughness: 0.36, metalness: 0.24 });
+  const spotYellowMat = new THREE.MeshStandardMaterial({ color: 0xf0b429, roughness: 0.34, metalness: 0.2 });
   const copperMat = new THREE.MeshStandardMaterial({ color: 0xb87333, metalness: 0.88, roughness: 0.28 });
 
   let wheelPivot: THREE.Group | undefined;
+  let lidarPivot: THREE.Group | undefined;
+  let legPivot: THREE.Group | undefined;
+  let legKneePivot: THREE.Group | undefined;
+  let armBasePivot: THREE.Group | undefined;
+  let armShoulderPivot: THREE.Group | undefined;
 
   switch (type) {
     // ================= SENSORS =================
@@ -768,6 +784,352 @@ export function createExtraPartMesh(
       break;
     }
 
+    // ================= NEW HIGH-DETAIL SENSORS =================
+    case 'rplidar-a1': {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.42), darkMat);
+      base.position.y = 0.03;
+      const mountPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.2, 0.04, 24), steelMat);
+      mountPlate.position.y = 0.08;
+      group.add(base, mountPlate);
+
+      // Spinning anodized laser turret
+      lidarPivot = new THREE.Group();
+      lidarPivot.position.y = 0.14;
+      const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.17, 0.12, 24), darkMat);
+      const topRing = new THREE.Mesh(new THREE.TorusGeometry(0.162, 0.012, 8, 24), amberMat);
+      topRing.rotation.x = Math.PI / 2;
+      topRing.position.y = 0.056;
+      // Dual optical laser lens apertures
+      const lensGlass = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 0.025, 14),
+        new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 1.1, roughness: 0.1 })
+      );
+      lensGlass.rotation.x = Math.PI / 2;
+      lensGlass.position.set(-0.045, 0, -0.165);
+      const lensRx = lensGlass.clone();
+      lensRx.position.x = 0.045;
+      // Subtle translucent laser scan wedge indicator
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(0.018, 0.006, 1.1),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28 })
+      );
+      beam.position.set(0, 0, -0.72);
+      lidarPivot.add(turret, topRing, lensGlass, lensRx, beam);
+      group.add(lidarPivot);
+
+      addHeaderStrip(group, 4, 0, 0.06, 0.2, 0.045, 'x');
+      break;
+    }
+
+    case 'tof-vl53l0x': {
+      const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.022, 0.18), pcbPurple);
+      pcb.position.y = 0.012;
+      const sensorPkg = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.026, 0.054), darkMat);
+      sensorPkg.position.set(0, 0.036, -0.02);
+      const eye1 = new THREE.Mesh(
+        new THREE.CircleGeometry(0.014, 12),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.9 })
+      );
+      eye1.rotation.x = -Math.PI / 2;
+      eye1.position.set(-0.018, 0.05, -0.02);
+      const eye2 = eye1.clone();
+      eye2.position.x = 0.018;
+      group.add(pcb, sensorPkg, eye1, eye2);
+      addHeaderStrip(group, 4, 0, 0.025, 0.072, 0.042, 'x');
+      break;
+    }
+
+    case 'gps-neo6m': {
+      const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.024, 0.28), pcbBlue);
+      pcb.position.y = 0.014;
+      // Iconic square beige/tan ceramic patch antenna
+      const patch = new THREE.Mesh(
+        new THREE.BoxGeometry(0.21, 0.052, 0.21),
+        new THREE.MeshStandardMaterial({ color: 0xd6c7a9, roughness: 0.42, metalness: 0.06 })
+      );
+      patch.position.set(0, 0.052, -0.01);
+      const silverDot = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.01, 12), steelMat);
+      silverDot.position.set(0, 0.08, -0.01);
+      const led = new THREE.Mesh(
+        new THREE.BoxGeometry(0.02, 0.012, 0.016),
+        new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.1 })
+      );
+      led.position.set(-0.09, 0.032, 0.1);
+      group.add(pcb, patch, silverDot, led);
+      addHeaderStrip(group, 4, 0, 0.025, 0.125, 0.045, 'x');
+      break;
+    }
+
+    case 'joystick-module': {
+      const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.024, 0.3), pcbBlack);
+      pcb.position.y = 0.014;
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.11, 0.2), steelMat);
+      housing.position.set(0, 0.08, -0.02);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.036, 0.1, 12), darkMat);
+      shaft.position.set(0, 0.17, -0.02);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.082, 0.042, 20), rubberMat);
+      cap.position.set(0, 0.23, -0.02);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.008, 8, 20), darkMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(0, 0.252, -0.02);
+      group.add(pcb, housing, shaft, cap, rim);
+      addHeaderStrip(group, 4, 0, 0.025, 0.135, 0.045, 'x');
+      break;
+    }
+
+    // ================= HIGH-TORQUE ACTUATORS & ARMS / LEGS =================
+    case 'mg996r-servo': {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 0.4), darkMat);
+      body.position.y = 0.14;
+      const flange = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 0.5), darkMat);
+      flange.position.y = 0.21;
+      const gearTop = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.092, 0.045, 20), steelMat);
+      gearTop.position.set(0, 0.295, -0.1);
+      const spline = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.04, 16), brassMat);
+      spline.position.set(0, 0.325, -0.1);
+      const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.018, 16), amberMat);
+      horn.position.set(0, 0.34, -0.1);
+      group.add(body, flange, gearTop, spline, horn);
+      break;
+    }
+
+    case 'robot-arm-4dof': {
+      // Heavy CNC base plinth
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.31, 0.08, 24), darkMat);
+      plinth.position.y = 0.04;
+      group.add(plinth);
+
+      // Rotating waist turntable
+      armBasePivot = new THREE.Group();
+      armBasePivot.position.y = 0.08;
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.06, 24), amberMat);
+      disc.position.y = 0.03;
+      const turret = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.24), darkMat);
+      turret.position.y = 0.14;
+      armBasePivot.add(disc, turret);
+
+      // Articulated shoulder linkage + elbow + dual pincer gripper
+      armShoulderPivot = new THREE.Group();
+      armShoulderPivot.position.set(0, 0.21, 0);
+      const shJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.28, 16), steelMat);
+      shJoint.rotation.z = Math.PI / 2;
+      const lowerArm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.44, 0.09), spotYellowMat);
+      lowerArm.position.set(0, 0.22, 0);
+      const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.18, 16), steelMat);
+      elbow.rotation.z = Math.PI / 2;
+      elbow.position.set(0, 0.44, 0);
+      const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, 0.42), darkMat);
+      forearm.position.set(0, 0.44, -0.2);
+      const wrist = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.09), amberMat);
+      wrist.position.set(0, 0.44, -0.43);
+      // Dual parallel pincer fingers
+      for (const side of [-0.06, 0.06]) {
+        const finger = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.05, 0.16), steelMat);
+        finger.position.set(side, 0.44, -0.53);
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.048, 0.04), rubberMat);
+        tip.position.set(side * 0.72, 0.44, -0.61);
+        armShoulderPivot.add(finger, tip);
+      }
+      armShoulderPivot.add(shJoint, lowerArm, elbow, forearm, wrist);
+      armBasePivot.add(armShoulderPivot);
+      group.add(armBasePivot);
+      break;
+    }
+
+    case 'robot-leg-3dof': {
+      // Hip servo bracket
+      const hipMount = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.2), darkMat);
+      hipMount.position.y = 0.02;
+      const hipCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.14, 16), amberMat);
+      hipCollar.rotation.z = Math.PI / 2;
+      hipCollar.position.set(0, 0, 0);
+      group.add(hipMount, hipCollar);
+
+      // Animated thigh swing pivot
+      legPivot = new THREE.Group();
+      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.34, 0.115), spotYellowMat);
+      thigh.position.set(0, -0.16, 0.02);
+      thigh.rotation.x = -0.28;
+      legPivot.add(thigh);
+
+      // Knee actuator + carbon shin + rubberized hemispherical paw foot
+      legKneePivot = new THREE.Group();
+      legKneePivot.position.set(0, -0.32, 0.07);
+      const kneeHub = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.125, 16), steelMat);
+      kneeHub.rotation.z = Math.PI / 2;
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.028, 0.38, 12), darkMat);
+      shin.position.set(0, -0.18, -0.08);
+      shin.rotation.x = 0.42;
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.062, 16, 12), rubberMat);
+      paw.position.set(0, -0.35, -0.16);
+      legKneePivot.add(kneeHub, shin, paw);
+      legPivot.add(legKneePivot);
+      group.add(legPivot);
+      break;
+    }
+
+    // ================= BREADBOARDS & DISCRETE ELECTRONICS =================
+    case 'breadboard-full': {
+      const mat = new THREE.MeshStandardMaterial({ map: textures.breadboardMap, roughness: 0.48, metalness: 0.04 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.07, 0.54), [
+        whitePlasticMat, whitePlasticMat, mat, whitePlasticMat, whitePlasticMat, whitePlasticMat,
+      ]);
+      base.position.y = 0.035;
+      group.add(base);
+      break;
+    }
+
+    case 'breadboard-mini': {
+      const miniMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.44, metalness: 0.06 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.065, 0.28), miniMat);
+      body.position.y = 0.032;
+      const trough = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.012, 0.028), new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.55 }));
+      trough.position.y = 0.065;
+      group.add(body, trough);
+      // Tiny dark tie-point grid dots
+      const dotGeo = new THREE.BoxGeometry(0.014, 0.008, 0.014);
+      for (let c = -5; c <= 5; c++) {
+        for (const r of [-0.09, -0.055, 0.055, 0.09]) {
+          const d = new THREE.Mesh(dotGeo, darkMat);
+          d.position.set(c * 0.032, 0.067, r);
+          group.add(d);
+        }
+      }
+      break;
+    }
+
+    case 'capacitor-electrolytic': {
+      const can = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.058, 0.058, 0.16, 20),
+        new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.28, metalness: 0.45 })
+      );
+      can.position.y = 0.13;
+      const topVent = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.008, 16), steelMat);
+      topVent.position.y = 0.212;
+      const leg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.08, 6), steelMat);
+      leg1.position.set(-0.024, 0.04, 0);
+      const leg2 = leg1.clone();
+      leg2.position.x = 0.024;
+      group.add(can, topVent, leg1, leg2);
+      break;
+    }
+
+    case 'mosfet-irfz44n': {
+      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.11, 0.022), steelMat);
+      tab.position.set(0, 0.19, -0.01);
+      const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.026, 12), darkMat);
+      hole.rotation.x = Math.PI / 2;
+      hole.position.set(0, 0.21, -0.01);
+      const epoxy = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.11, 0.056), darkMat);
+      epoxy.position.set(0, 0.115, 0.005);
+      for (const px of [-0.036, 0, 0.036]) {
+        const pin = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.075, 0.008), steelMat);
+        pin.position.set(px, 0.036, 0.005);
+        group.add(pin);
+      }
+      group.add(tab, hole, epoxy);
+      break;
+    }
+
+    case 'buzzer-active': {
+      const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.022, 0.26), pcbGreen);
+      pcb.position.y = 0.012;
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.11, 20), darkMat);
+      can.position.set(0, 0.078, -0.025);
+      const port = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.012, 12), brassMat);
+      port.position.set(0, 0.134, -0.025);
+      group.add(pcb, can, port);
+      addHeaderStrip(group, 3, 0, 0.025, 0.11, 0.045, 'x');
+      break;
+    }
+
+    // ================= BIG PROJECT CHASSIS =================
+    case 'robodog-chassis': {
+      const carbonMat = new THREE.MeshStandardMaterial({
+        map: textures.carbonMap,
+        bumpMap: textures.carbonBump,
+        bumpScale: 0.01,
+        metalness: 0.35,
+        roughness: 0.34,
+      });
+      // Main chamfered armored inner core
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.34, 1.56), darkMat);
+      core.position.y = 0.2;
+      // Spot-style industrial yellow upper & side carapace panels
+      const shellTop = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.09, 1.62), spotYellowMat);
+      shellTop.position.y = 0.38;
+      const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 1.38), spotYellowMat);
+      sideL.position.set(-0.44, 0.22, 0);
+      const sideR = sideL.clone();
+      sideR.position.x = 0.44;
+      // Carbon top equipment rail deck (LiDAR + compute deck)
+      const railDeck = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.036, 1.18), carbonMat);
+      railDeck.position.y = 0.44;
+      // Twin anodized grab handles
+      for (const hx of [-0.36, 0.36]) {
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.92, 10), steelMat);
+        rail.rotation.x = Math.PI / 2;
+        rail.position.set(hx, 0.47, 0.05);
+        group.add(rail);
+      }
+      // Front stereo AI vision visor + glowing cyan eye strip
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.19, 0.14), darkMat);
+      visor.position.set(0, 0.22, -0.84);
+      const eyeBar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.56, 0.042, 0.025),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.45 })
+      );
+      eyeBar.position.set(0, 0.23, -0.91);
+      // 4 protruding hip actuator sockets
+      for (const [hx, hz] of [[-0.5, -0.58], [0.5, -0.58], [-0.5, 0.58], [0.5, 0.58]]) {
+        const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.125, 0.16, 18), darkMat);
+        socket.rotation.z = Math.PI / 2;
+        socket.position.set(hx, 0.16, hz);
+        const cap = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.014, 8, 18), amberMat);
+        cap.rotation.y = Math.PI / 2;
+        cap.position.set(hx > 0 ? hx + 0.08 : hx - 0.08, 0.16, hz);
+        group.add(socket, cap);
+      }
+      group.add(core, shellTop, sideL, sideR, railDeck, visor, eyeBar);
+      break;
+    }
+
+    case 'hexapod-chassis': {
+      const carbonMat = new THREE.MeshStandardMaterial({
+        map: textures.carbonMap,
+        bumpMap: textures.carbonBump,
+        bumpScale: 0.012,
+        metalness: 0.4,
+        roughness: 0.3,
+      });
+      // Twin hexagonal carbon-fiber deck plates
+      const hexBot = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.78, 0.044, 6), carbonMat);
+      hexBot.position.y = 0.06;
+      const hexTop = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.7, 0.044, 6), carbonMat);
+      hexTop.position.y = 0.22;
+      group.add(hexBot, hexTop);
+
+      // 6 brass standoffs & 6 radial servo hip mount tabs
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+        const so = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.16, 6), brassMat);
+        so.position.set(Math.cos(ang) * 0.56, 0.14, Math.sin(ang) * 0.56);
+        const tab = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.18), amberMat);
+        tab.position.set(Math.cos(ang) * 0.76, 0.14, Math.sin(ang) * 0.76);
+        tab.rotation.y = -ang;
+        group.add(so, tab);
+      }
+      // Glowing cyan AI status ring on upper deck
+      const statusRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.28, 0.016, 10, 28),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.3 })
+      );
+      statusRing.rotation.x = Math.PI / 2;
+      statusRing.position.y = 0.245;
+      group.add(statusRing);
+      break;
+    }
+
     default: {
       const fallback = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.24), pcbBlue);
       fallback.position.y = 0.06;
@@ -776,5 +1138,5 @@ export function createExtraPartMesh(
     }
   }
 
-  return { wheelPivot };
+  return { wheelPivot, lidarPivot, legPivot, legKneePivot, armBasePivot, armShoulderPivot };
 }

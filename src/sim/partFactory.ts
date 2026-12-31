@@ -9,6 +9,11 @@ export interface BuiltPartMesh {
   wheelPivot?: THREE.Group;
   propellerPivot?: THREE.Group;
   servoHornPivot?: THREE.Group;
+  lidarPivot?: THREE.Group;
+  legPivot?: THREE.Group;
+  legKneePivot?: THREE.Group;
+  armBasePivot?: THREE.Group;
+  armShoulderPivot?: THREE.Group;
   pinMarkers: Map<string, THREE.Mesh>;
 }
 
@@ -56,71 +61,119 @@ export function createPartMesh(
   let wheelPivot: THREE.Group | undefined;
   let propellerPivot: THREE.Group | undefined;
   let servoHornPivot: THREE.Group | undefined;
+  let lidarPivot: THREE.Group | undefined;
+  let legPivot: THREE.Group | undefined;
+  let legKneePivot: THREE.Group | undefined;
+  let armBasePivot: THREE.Group | undefined;
+  let armShoulderPivot: THREE.Group | undefined;
 
   switch (type) {
     case '4wd-chassis': {
-      // Lower beveled deck
-      const lowerGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(1.26, 1.82, 0.14), {
-        depth: 0.05,
+      // Lower beveled CNC aluminum deck with bump-mapped brushed finish
+      const lowerGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(1.28, 1.86, 0.14), {
+        depth: 0.052,
         bevelEnabled: true,
-        bevelThickness: 0.012,
-        bevelSize: 0.012,
+        bevelThickness: 0.014,
+        bevelSize: 0.014,
         bevelSegments: 2,
       });
       lowerGeo.rotateX(Math.PI / 2);
       const deckMat = new THREE.MeshStandardMaterial({
         map: textures.chassisPlateMap,
-        metalness: 0.48,
-        roughness: 0.36,
+        bumpMap: textures.chassisBumpMap,
+        bumpScale: 0.008,
+        metalness: 0.56,
+        roughness: 0.34,
       });
       const lower = new THREE.Mesh(lowerGeo, deckMat);
-      lower.position.y = 0.025;
+      lower.position.y = 0.026;
       group.add(lower);
 
-      // Upper beveled deck
-      const upperGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(1.06, 1.48, 0.12), {
-        depth: 0.045,
+      // Upper beveled aluminum electronics deck
+      const upperGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(1.08, 1.5, 0.12), {
+        depth: 0.044,
         bevelEnabled: true,
-        bevelThickness: 0.01,
-        bevelSize: 0.01,
+        bevelThickness: 0.012,
+        bevelSize: 0.012,
         bevelSegments: 2,
       });
       upperGeo.rotateX(Math.PI / 2);
       const upper = new THREE.Mesh(upperGeo, deckMat);
-      upper.position.y = 0.21;
+      upper.position.y = 0.215;
       group.add(upper);
 
-      // 4 Brass hex standoffs
-      const standoffGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.185, 6);
+      // 6 Brass M3 hex standoffs with stainless socket-head screw caps
+      const standoffGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.19, 6);
+      const boltGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.018, 10);
       const corners: [number, number][] = [
-        [-0.44, -0.58],
-        [0.44, -0.58],
-        [-0.44, 0.58],
-        [0.44, 0.58],
+        [-0.45, -0.6],
+        [0.45, -0.6],
+        [-0.45, 0],
+        [0.45, 0],
+        [-0.45, 0.6],
+        [0.45, 0.6],
       ];
       for (const [cx, cz] of corners) {
         const s = new THREE.Mesh(standoffGeo, brassMat);
-        s.position.set(cx, 0.11, cz);
-        group.add(s);
+        s.position.set(cx, 0.112, cz);
+        const cap = new THREE.Mesh(boltGeo, brushedSteelMat);
+        cap.position.set(cx, 0.228, cz);
+        group.add(s, cap);
       }
 
-      // Front amber safety bumper + brackets
-      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.075, 0.09), amberAccentMat);
-      bumper.position.set(0, 0.04, -0.94);
-      group.add(bumper);
+      // Machined side rail guards
+      for (const sx of [-0.62, 0.62]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 1.38), darkMetalMat);
+        rail.position.set(sx, 0.065, 0);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.012, 1.05), amberAccentMat);
+        stripe.position.set(sx, 0.065, 0);
+        group.add(rail, stripe);
+      }
 
-      const bracketGeo = new THREE.BoxGeometry(0.08, 0.05, 0.16);
+      // Sculpted front rubberized bumper + dual amber end caps + LED headlights
+      const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.072, 0.092), matteRubberMat);
+      bumper.position.set(0, 0.042, -0.96);
+      const bumperBar = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.038, 0.024), amberAccentMat);
+      bumperBar.position.set(0, 0.046, -1.005);
+      const headlightMat = new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        emissive: 0xe0f2fe,
+        emissiveIntensity: 1.35,
+        roughness: 0.15,
+      });
+      for (const hx of [-0.42, 0.42]) {
+        const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.05, 12), brushedSteelMat);
+        pod.rotation.x = Math.PI / 2;
+        pod.position.set(hx, 0.088, -0.93);
+        const lens = new THREE.Mesh(new THREE.CircleGeometry(0.03, 12), headlightMat);
+        lens.rotation.y = Math.PI;
+        lens.position.set(hx, 0.088, -0.956);
+        group.add(pod, lens);
+      }
+      group.add(bumper, bumperBar);
+
+      const bracketGeo = new THREE.BoxGeometry(0.08, 0.05, 0.18);
       const bL = new THREE.Mesh(bracketGeo, brushedSteelMat);
-      bL.position.set(-0.32, 0.04, -0.88);
+      bL.position.set(-0.32, 0.042, -0.89);
       const bR = bL.clone();
       bR.position.x = 0.32;
       group.add(bL, bR);
 
-      // Rear rail bar
-      const rearBar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.86, 10), brushedSteelMat);
+      // Rear anodized roll-bar + red LED taillight strip
+      const rearBar = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.88, 12), brushedSteelMat);
       rearBar.rotation.z = Math.PI / 2;
-      rearBar.position.set(0, 0.28, 0.66);
-      group.add(rearBar);
+      rearBar.position.set(0, 0.285, 0.67);
+      for (const px of [-0.42, 0.42]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.08, 10), brushedSteelMat);
+        post.position.set(px, 0.25, 0.67);
+        group.add(post);
+      }
+      const tailLed = new THREE.Mesh(
+        new THREE.BoxGeometry(0.58, 0.022, 0.022),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.25 })
+      );
+      tailLed.position.set(0, 0.048, 0.94);
+      group.add(rearBar, tailLed);
       break;
     }
 
@@ -128,14 +181,14 @@ export function createPartMesh(
       const carbonMat = new THREE.MeshStandardMaterial({
         map: textures.carbonMap,
         bumpMap: textures.carbonBump,
-        bumpScale: 0.008,
-        metalness: 0.32,
-        roughness: 0.38,
+        bumpScale: 0.012,
+        metalness: 0.38,
+        roughness: 0.3,
       });
 
-      // Central octagonal hub plate
-      const hubGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(0.62, 0.72, 0.14), {
-        depth: 0.045,
+      // Central beveled carbon-fiber twin hub plates
+      const hubGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(0.64, 0.78, 0.14), {
+        depth: 0.044,
         bevelEnabled: true,
         bevelThickness: 0.01,
         bevelSize: 0.01,
@@ -145,14 +198,25 @@ export function createPartMesh(
       const bottomHub = new THREE.Mesh(hubGeo, carbonMat);
       bottomHub.position.y = 0.06;
       const topHub = new THREE.Mesh(hubGeo, carbonMat);
-      topHub.position.y = 0.18;
+      topHub.position.y = 0.19;
       group.add(bottomHub, topHub);
 
-      // 4 diagonal X-frame arms + motor pads
+      // Forward FPV camera roll cage brackets
+      for (const cx of [-0.18, 0.18]) {
+        const cage = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.16, 0.16), amberAccentMat);
+        cage.position.set(cx, 0.135, -0.34);
+        group.add(cage);
+      }
+
+      // 4 diagonal X-frame carbon arms + CNC anodized clamp collars + nav LEDs
       const armAngles = [Math.PI / 4, -Math.PI / 4, (3 * Math.PI) / 4, (-3 * Math.PI) / 4];
-      const armGeo = new THREE.BoxGeometry(0.11, 0.04, 1.02);
-      const padGeo = new THREE.CylinderGeometry(0.15, 0.16, 0.045, 16);
-      for (const ang of armAngles) {
+      const armGeo = new THREE.BoxGeometry(0.115, 0.042, 1.04);
+      const padGeo = new THREE.CylinderGeometry(0.155, 0.165, 0.048, 20);
+      const collarGeo = new THREE.TorusGeometry(0.158, 0.014, 8, 20);
+      const navRed = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.4 });
+      const navGreen = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.4 });
+
+      armAngles.forEach((ang, idx) => {
         const arm = new THREE.Mesh(armGeo, carbonMat);
         arm.position.set(Math.sin(ang) * 0.52, 0.14, Math.cos(ang) * 0.52);
         arm.rotation.y = ang;
@@ -160,28 +224,41 @@ export function createPartMesh(
 
         const pad = new THREE.Mesh(padGeo, darkMetalMat);
         pad.position.set(Math.sin(ang) * 1.01, 0.145, Math.cos(ang) * 1.01);
-        group.add(pad);
+        const collar = new THREE.Mesh(collarGeo, amberAccentMat);
+        collar.rotation.x = Math.PI / 2;
+        collar.position.set(Math.sin(ang) * 1.01, 0.165, Math.cos(ang) * 1.01);
+        group.add(pad, collar);
 
-        // Anodized landing skid leg under each motor pad
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.024, 0.24, 8), brushedSteelMat);
-        leg.position.set(Math.sin(ang) * 0.94, 0.015, Math.cos(ang) * 0.94);
+        // Navigation beacon LEDs under motor pads (Red port / Green starboard)
+        const navLed = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.018, 0.024), idx % 2 === 0 ? navGreen : navRed);
+        navLed.position.set(Math.sin(ang) * 1.01, 0.115, Math.cos(ang) * 1.01);
+        group.add(navLed);
+
+        // Anodized landing skid leg under each motor pad + rubber damper foot
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.022, 0.25, 10), brushedSteelMat);
+        leg.position.set(Math.sin(ang) * 0.94, 0.012, Math.cos(ang) * 0.94);
         group.add(leg);
 
-        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.04, 10), matteRubberMat);
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.056, 0.042, 12), matteRubberMat);
         foot.position.set(Math.sin(ang) * 0.94, -0.1, Math.cos(ang) * 0.94);
         group.add(foot);
-      }
+      });
 
-      // Forward orientation amber bar
+      // Forward orientation amber bar + rear VTX antenna mast
       const frontBar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.036, 0.055), amberAccentMat);
-      frontBar.position.set(0, 0.19, -0.34);
-      group.add(frontBar);
+      frontBar.position.set(0, 0.195, -0.36);
+      const antMast = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.24, 10), darkMetalMat);
+      antMast.rotation.x = 0.28;
+      antMast.position.set(0, 0.29, 0.36);
+      const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 10), amberAccentMat);
+      antTip.position.set(0, 0.4, 0.39);
+      group.add(frontBar, antMast, antTip);
 
-      // Brass standoffs between hub plates
-      const soGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.12, 6);
-      for (const [sx, sz] of [[-0.22, -0.24], [0.22, -0.24], [-0.22, 0.24], [0.22, 0.24]]) {
+      // 6 Anodized brass standoffs between hub plates
+      const soGeo = new THREE.CylinderGeometry(0.024, 0.024, 0.13, 6);
+      for (const [sx, sz] of [[-0.24, -0.26], [0.24, -0.26], [-0.24, 0], [0.24, 0], [-0.24, 0.26], [0.24, 0.26]]) {
         const so = new THREE.Mesh(soGeo, brassMat);
-        so.position.set(sx, 0.12, sz);
+        so.position.set(sx, 0.125, sz);
         group.add(so);
       }
       break;
@@ -503,14 +580,48 @@ export function createPartMesh(
       break;
     }
 
+    case 'custom-pcb': {
+      const pcb = new THREE.Mesh(
+        new THREE.BoxGeometry(0.64, 0.028, 0.46),
+        new THREE.MeshStandardMaterial({ map: textures.pcbGreenMap, roughness: 0.36, metalness: 0.16 })
+      );
+      pcb.position.y = 0.014;
+      group.add(pcb);
+      const ic = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.18), darkMetalMat);
+      ic.position.set(0, 0.044, 0);
+      group.add(ic);
+      const hL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.045, 0.32), brassMat);
+      hL.position.set(-0.28, 0.03, 0);
+      const hR = hL.clone();
+      hR.position.x = 0.28;
+      group.add(hL, hR);
+      break;
+    }
+
     default: {
       const extra = createExtraPartMesh(type, textures, group);
       if (extra.wheelPivot) wheelPivot = extra.wheelPivot;
       if (extra.propellerPivot) propellerPivot = extra.propellerPivot;
+      if (extra.lidarPivot) lidarPivot = extra.lidarPivot;
+      if (extra.legPivot) legPivot = extra.legPivot;
+      if (extra.legKneePivot) legKneePivot = extra.legKneePivot;
+      if (extra.armBasePivot) armBasePivot = extra.armBasePivot;
+      if (extra.armShoulderPivot) armShoulderPivot = extra.armShoulderPivot;
       break;
     }
   }
 
   setShadow(group, true, true);
-  return { group, wheelPivot, propellerPivot, servoHornPivot, pinMarkers };
+  return {
+    group,
+    wheelPivot,
+    propellerPivot,
+    servoHornPivot,
+    lidarPivot,
+    legPivot,
+    legKneePivot,
+    armBasePivot,
+    armShoulderPivot,
+    pinMarkers,
+  };
 }
