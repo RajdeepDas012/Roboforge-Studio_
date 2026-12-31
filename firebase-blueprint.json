@@ -36,7 +36,7 @@
     },
     "RobotProject": {
       "title": "RobotProject",
-      "description": "Saved 3D robot build including placed parts, jumper wires, and firmware code.",
+      "description": "Saved 3D robot or circuit build including placed parts, customBoardId links, jumper wires, and single/multi-board firmware code.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -57,13 +57,17 @@
           "type": "string",
           "maxLength": 40000
         },
+        "boardCodes": {
+          "type": "object",
+          "description": "Optional map of MCU part ID to sketch source code (max 12 boards)."
+        },
         "components": {
           "type": "array",
-          "description": "Bounded list of placed 3D robotics components (max 40)."
+          "description": "Bounded list of placed 3D robotics/circuit components (max 100)."
         },
         "wires": {
           "type": "array",
-          "description": "Bounded list of pin-to-pin jumper wires (max 80)."
+          "description": "Bounded list of pin-to-pin jumper wires (max 180)."
         },
         "createdAt": {
           "type": "string",
@@ -75,6 +79,138 @@
         }
       },
       "required": ["ownerId", "name", "presetType", "code", "components", "wires", "createdAt", "updatedAt"]
+    },
+    "CustomPcb": {
+      "title": "CustomPcb",
+      "description": "Per-user saved custom PCB design with footprints, copper traces, vias, and solder mask properties.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "widthMm": {
+          "type": "number"
+        },
+        "heightMm": {
+          "type": "number"
+        },
+        "solderMask": {
+          "type": "string",
+          "enum": ["green", "blue", "black", "red", "purple", "white", "amber"]
+        },
+        "cornerRadiusMm": {
+          "type": "number"
+        },
+        "components": {
+          "type": "array",
+          "description": "Bounded list of PCB footprints (max 120)."
+        },
+        "traces": {
+          "type": "array",
+          "description": "Bounded list of copper trace segments (max 250)."
+        },
+        "vias": {
+          "type": "array",
+          "description": "Bounded list of vias (max 120)."
+        },
+        "mountingHoles": {
+          "type": "array",
+          "description": "Bounded list of mounting holes (max 16)."
+        },
+        "pinMapNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "description",
+        "widthMm",
+        "heightMm",
+        "solderMask",
+        "cornerRadiusMm",
+        "components",
+        "traces",
+        "vias",
+        "mountingHoles",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HistoryEntry": {
+      "title": "HistoryEntry",
+      "description": "Immutable per-user snapshot of a previous build or custom PCB design for one-click restoration.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["build", "pcb"]
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "presetType": {
+          "type": "string",
+          "enum": ["car", "drone", "custom"]
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 40000
+        },
+        "boardCodes": {
+          "type": "object",
+          "description": "Optional map of MCU part ID to sketch source code (max 12 boards)."
+        },
+        "components": {
+          "type": "array",
+          "description": "Bounded list of placed 3D robotics/circuit components (max 100)."
+        },
+        "wires": {
+          "type": "array",
+          "description": "Bounded list of pin-to-pin jumper wires (max 180)."
+        },
+        "pcbData": {
+          "type": "object",
+          "description": "Optional PCB snapshot object when kind is pcb."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "kind", "action", "name", "presetType", "code", "components", "wires", "createdAt"]
     }
   },
   "firestore": {
@@ -84,7 +220,15 @@
     },
     "/projects/{projectId}": {
       "schema": { "$ref": "RobotProject" },
-      "description": "Saved robot builds strictly isolated to ownerId."
+      "description": "Saved robot and circuit builds strictly isolated to ownerId."
+    },
+    "/users/{userId}/pcbs/{pcbId}": {
+      "schema": { "$ref": "CustomPcb" },
+      "description": "Custom PCB designs stored privately under each user."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "HistoryEntry" },
+      "description": "Immutable build and PCB history snapshots stored privately under each user."
     }
   }
 }

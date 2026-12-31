@@ -12,6 +12,7 @@ import {
   Eye,
   Gamepad2,
   Grid3x3,
+  History,
   LogOut,
   MousePointer2,
   PanelLeftClose,
@@ -30,14 +31,20 @@ import {
   VolumeX,
   Wrench,
 } from 'lucide-react';
-import { CloudModal } from './components/CloudModal';
+import { CloudModal, type WorkspaceModalTab } from './components/CloudModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LeftSidebar } from './components/LeftSidebar';
 import { PcbStudio } from './components/PcbStudio';
 import { RightSidebar, type AiBuildPlan } from './components/RightSidebar';
 import { Viewport3D } from './components/Viewport3D';
 import { useFirebaseAuth } from './firebase/FirebaseProvider';
-import type { SavedRobotProject } from './firebase/projects';
+import {
+  deleteUserPcbFromCloud,
+  listUserPcbs,
+  saveUserHistoryToCloud,
+  saveUserPcbToCloud,
+  type SavedRobotProject,
+} from './firebase/projects';
 import { getPartDef, getPresetData, isMcuType } from './sim/catalog';
 import {
   exportCombinedRunCsv,
@@ -47,10 +54,14 @@ import {
 } from './sim/csvExport';
 import {
   createPcbTemplate,
-  loadSavedCustomPcbs,
-  persistCustomPcbs,
 } from './sim/pcbStorage';
 import { analyzeRobotAssembly } from './sim/physics';
+import {
+  loadLocalUserPcbs,
+  pushLocalHistory,
+  saveLocalUserPcbs,
+  type BuildHistoryRecord,
+} from './sim/userStorage';
 import type { CustomPcbDesign } from './types/pcb';
 import type {
   AppMode,
@@ -129,15 +140,16 @@ export default function App() {
   const [detectedLanguage, setDetectedLanguage] = useState<'arduino-cpp' | 'hybrid-js'>('arduino-cpp');
   const [codeWarnings, setCodeWarnings] = useState<string[]>([]);
 
-  // Custom PCB Library & active PCB Lab design
+  // Custom PCB Library & active PCB Lab design (isolated per user)
+  const [cloudTab, setCloudTab] = useState<WorkspaceModalTab>('saved');
   const [customBoards, setCustomBoards] = useState<CustomPcbDesign[]>(() => {
-    const saved = loadSavedCustomPcbs();
+    const saved = loadLocalUserPcbs(null);
     if (saved.length > 0) return saved;
     const starter = [
       createPcbTemplate('motor-shield'),
       createPcbTemplate('flight-controller'),
     ];
-    persistCustomPcbs(starter);
+    saveLocalUserPcbs(null, starter);
     return starter;
   });
   const [activePcbDesign, setActivePcbDesign] = useState<CustomPcbDesign>(
@@ -318,7 +330,97 @@ export default function App() {
     exportCombinedRunCsv(telemetryHistoryRef.current, serialLogs, projectName);
   }, [serialLogs, projectName]);
 
+  // Sync per-user Custom PCBs whenever the signed-in account changes
+  useEffect(() => {
+    const uid = user?.uid ?? null;
+    const localBoards = loadLocalUserPcbs(uid);
+    const starterBoards =
+      localBoards.length > 0
+        ? localBoards
+        : [createPcbTemplate('motor-shield'), createPcbTemplate('flight-controller')];
+    setCustomBoards(starterBoards);
+    setActivePcbDesign(starterBoards[0]);
+    if (!uid) return;
+    let cancelled = false;
+    listUserPcbs()
+      .then((cloudBoards) => {
+        if (cancelled || cloudBoards.length === 0) return;
+        const mergedMap = new Map<string, CustomPcbDesign>();
+        localBoards.forEach((b) => mergedMap.set(b.id, b));
+        cloudBoards.forEach((b) => mergedMap.set(b.id, b));
+        const merged = Array.from(mergedMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+        saveLocalUserPcbs(uid, merged);
+        setCustomBoards(merged);
+        setActivePcbDesign((cur) => mergedMap.get(cur.id) ?? merged[0]);
+      })
+      .catch(() => {
+        // Keep local scoped PCBs if cloud rules are not deployed yet
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid]);
+
+  const recordHistorySnapshot = useCallback(
+    (
+      action: string,
+      opts?: {
+        kind?: 'build' | 'pcb';
+        name?: string;
+        presetType?: 'car' | 'drone' | 'custom';
+        code?: string;
+        boardCodes?: Record<string, string>;
+        components?: PlacedPart[];
+        wires?: WireConnection[];
+        pcbData?: CustomPcbDesign;
+      }
+    ) => {
+      const uid = user?.uid ?? null;
+      const now = Date.now();
+      const kind = opts?.kind ?? 'build';
+      const entryName = opts?.name ?? projectName;
+      const entryPreset = opts?.presetType ?? presetType;
+      const entryCode = opts?.code ?? code;
+      const entryBoardCodes = opts?.boardCodes ?? boardCodes;
+      const entryParts = opts?.components ?? parts;
+      const entryWires = opts?.wires ?? wires;
+
+      pushLocalHistory(uid, {
+        id: `hist_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        action,
+        name: entryName,
+        presetType: entryPreset,
+        code: entryCode,
+        boardCodes: entryBoardCodes,
+        components: entryParts,
+        wires: entryWires,
+        pcbData: opts?.pcbData,
+        createdAtMs: now,
+        source: uid ? 'cloud' : 'local',
+      });
+
+      if (uid) {
+        saveUserHistoryToCloud({
+          kind,
+          action,
+          name: entryName,
+          presetType: entryPreset,
+          code: entryCode,
+          boardCodes: entryBoardCodes,
+          components: entryParts,
+          wires: entryWires,
+          pcbData: opts?.pcbData,
+        }).catch(() => {});
+      }
+    },
+    [user?.uid, projectName, presetType, code, boardCodes, parts, wires]
+  );
+
   const loadPreset = useCallback((key: PresetKey) => {
+    if (parts.length > 0) {
+      recordHistorySnapshot('Before Preset');
+    }
     const data = getPresetData(key);
     const firstMcu = data.components.find((p) => isMcuType(p.type));
     const nextBoardCodes: Record<string, string> = data.boardCodes
@@ -343,7 +445,7 @@ export default function App() {
     setMode('build');
     setResetNonce((n) => n + 1);
     setFrameNonce((n) => n + 1);
-  }, [resetRecording]);
+  }, [resetRecording, parts.length, recordHistorySnapshot]);
 
   const addBuildFromPreset = useCallback((key: PresetKey) => {
     const data = getPresetData(key);
@@ -404,15 +506,24 @@ export default function App() {
   }, [parts, wires, pushSerial]);
 
   const handleLoadCloudProject = useCallback((proj: SavedRobotProject) => {
+    if (parts.length > 0) {
+      recordHistorySnapshot('Before Load');
+    }
     const firstMcu = proj.components.find((p) => isMcuType(p.type));
+    const nextBoardCodes =
+      proj.boardCodes && Object.keys(proj.boardCodes).length > 0
+        ? { ...proj.boardCodes }
+        : firstMcu
+        ? { [firstMcu.id]: proj.code }
+        : {};
     setProjectId(proj.id);
     setProjectName(proj.name);
     setPresetType(proj.presetType);
     setParts(proj.components);
     setWires(proj.wires);
-    setCode(proj.code);
-    setBoardCodes(firstMcu ? { [firstMcu.id]: proj.code } : {});
+    setBoardCodes(nextBoardCodes);
     setActiveMcuId(firstMcu?.id ?? null);
+    setCode(firstMcu ? nextBoardCodes[firstMcu.id] ?? proj.code : proj.code);
     setCodeError(null);
     setSelectedPartId(null);
     setPendingPin(null);
@@ -421,7 +532,48 @@ export default function App() {
     setMode('build');
     setResetNonce((n) => n + 1);
     setFrameNonce((n) => n + 1);
-  }, [resetRecording]);
+  }, [resetRecording, parts.length, recordHistorySnapshot]);
+
+  const handleRestoreHistory = useCallback((entry: BuildHistoryRecord) => {
+    if (entry.kind === 'pcb' && entry.pcbData) {
+      const uid = user?.uid ?? null;
+      const restored: CustomPcbDesign = { ...entry.pcbData, updatedAt: Date.now() };
+      setCustomBoards((prev) => {
+        const idx = prev.findIndex((b) => b.id === restored.id);
+        const next = idx >= 0 ? prev.map((b, i) => (i === idx ? restored : b)) : [restored, ...prev];
+        saveLocalUserPcbs(uid, next);
+        return next;
+      });
+      setActivePcbDesign(restored);
+      setMode('pcb');
+      pushSerial('info', `Restored custom PCB "${restored.name}" from History.`, 0);
+      return;
+    }
+    const firstMcu = entry.components.find((p) => isMcuType(p.type));
+    const nextBoardCodes =
+      entry.boardCodes && Object.keys(entry.boardCodes).length > 0
+        ? { ...entry.boardCodes }
+        : firstMcu
+        ? { [firstMcu.id]: entry.code }
+        : {};
+    setProjectId(null);
+    setProjectName(entry.name);
+    setPresetType(entry.presetType);
+    setParts(entry.components);
+    setWires(entry.wires);
+    setBoardCodes(nextBoardCodes);
+    setActiveMcuId(firstMcu?.id ?? null);
+    setCode(firstMcu ? nextBoardCodes[firstMcu.id] ?? entry.code : entry.code);
+    setCodeError(null);
+    setSelectedPartId(null);
+    setPendingPin(null);
+    setSerialLogs([]);
+    resetRecording();
+    setMode('build');
+    setResetNonce((n) => n + 1);
+    setFrameNonce((n) => n + 1);
+    pushSerial('info', `Restored "${entry.name}" (${entry.action}) from History.`, 0);
+  }, [user?.uid, resetRecording, pushSerial]);
 
   const addPart = useCallback((type: PartType, customPos?: [number, number, number]) => {
     const def = getPartDef(type);
@@ -473,6 +625,7 @@ export default function App() {
   }, [parts]);
 
   const handleSaveCustomBoard = useCallback((board: CustomPcbDesign) => {
+    const uid = user?.uid ?? null;
     const updated: CustomPcbDesign = { ...board, updatedAt: Date.now() };
     setCustomBoards((prev) => {
       const idx = prev.findIndex((b) => b.id === updated.id);
@@ -480,22 +633,39 @@ export default function App() {
         idx >= 0
           ? prev.map((b, i) => (i === idx ? updated : b))
           : [updated, ...prev];
-      persistCustomPcbs(next);
+      saveLocalUserPcbs(uid, next);
       return next;
     });
     setActivePcbDesign(updated);
-  }, []);
+    if (uid) {
+      saveUserPcbToCloud(updated).catch(() => {});
+    }
+    recordHistorySnapshot('Custom PCB', {
+      kind: 'pcb',
+      name: updated.name,
+      presetType: 'custom',
+      code: '',
+      components: [],
+      wires: [],
+      pcbData: updated,
+    });
+  }, [user?.uid, recordHistorySnapshot]);
 
   const handleDeleteCustomBoard = useCallback((boardId: string) => {
+    const uid = user?.uid ?? null;
     setCustomBoards((prev) => {
       const next = prev.filter((b) => b.id !== boardId);
-      persistCustomPcbs(next);
+      saveLocalUserPcbs(uid, next);
       return next;
     });
     setParts((prev) => prev.filter((p) => p.customBoardId !== boardId));
-  }, []);
+    if (uid) {
+      deleteUserPcbFromCloud(boardId).catch(() => {});
+    }
+  }, [user?.uid]);
 
   const handleAddCustomBoardToRobot = useCallback((board: CustomPcbDesign) => {
+    const uid = user?.uid ?? null;
     // Ensure board is persisted in library so Viewport3D always resolves its geometry/texture
     const updated: CustomPcbDesign = { ...board, updatedAt: Date.now() };
     setCustomBoards((prev) => {
@@ -504,9 +674,12 @@ export default function App() {
         idx >= 0
           ? prev.map((b, i) => (i === idx ? updated : b))
           : [updated, ...prev];
-      persistCustomPcbs(next);
+      saveLocalUserPcbs(uid, next);
       return next;
     });
+    if (uid) {
+      saveUserPcbToCloud(updated).catch(() => {});
+    }
     setActivePcbDesign(updated);
     const id = makeId('pcb');
     setParts((prev) => {
@@ -531,6 +704,9 @@ export default function App() {
   }, [pushSerial]);
 
   const handleApplyAiBuildPlan = useCallback((plan: AiBuildPlan) => {
+    if (plan.actionMode === 'replace' && parts.length > 0) {
+      recordHistorySnapshot('Before AI Build');
+    }
     if (plan.actionMode === 'replace') {
       const firstMcu = plan.components.find((p) => isMcuType(p.type));
       setProjectId(null);
@@ -584,7 +760,7 @@ export default function App() {
     setResetNonce((n) => n + 1);
     setFrameNonce((n) => n + 1);
     pushSerial('info', `AI Build applied: ${plan.projectName} (${plan.components.length} parts, ${plan.wires.length} wires).`, 0);
-  }, [pushSerial, resetRecording]);
+  }, [pushSerial, resetRecording, parts.length, recordHistorySnapshot]);
 
   const handleMovePart = useCallback((id: string, pos: [number, number, number]) => {
     setParts((prev) => prev.map((p) => (p.id === id ? { ...p, position: pos } : p)));
@@ -896,7 +1072,22 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setCloudOpen(true)}
+              onClick={() => {
+                setCloudTab('history');
+                setCloudOpen(true);
+              }}
+              title="Open Build & PCB History"
+              className="flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-[#1c222a] hover:bg-[#262f3b] border border-[#2a323e] text-xs text-[#cbd5e1] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5 text-[#38bdf8]" />
+              <span className="hidden lg:inline">History</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCloudTab('saved');
+                setCloudOpen(true);
+              }}
               className="flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-[#1c222a] hover:bg-[#262f3b] border border-[#2a323e] text-xs text-[#eef2f6] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Cloud className="w-3.5 h-3.5 text-[#e87d2a]" />
@@ -1505,18 +1696,28 @@ export default function App() {
 
         <CloudModal
           open={cloudOpen}
+          initialTab={cloudTab}
           onClose={() => setCloudOpen(false)}
           currentProjectId={projectId}
           currentName={projectName}
           presetType={presetType}
           code={code}
+          boardCodes={boardCodes}
           parts={parts}
           wires={wires}
+          customBoards={customBoards}
           onSaved={(id, name) => {
             setProjectId(id);
             setProjectName(name);
           }}
           onLoadProject={handleLoadCloudProject}
+          onRestoreHistory={handleRestoreHistory}
+          onOpenPcbInLab={(board) => {
+            setActivePcbDesign(board);
+            setMode('pcb');
+          }}
+          onInsertPcbOnRobot={handleAddCustomBoardToRobot}
+          onDeletePcb={handleDeleteCustomBoard}
         />
       </div>
     </ErrorBoundary>
