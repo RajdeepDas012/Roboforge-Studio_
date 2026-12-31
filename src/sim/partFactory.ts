@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { buildDetailedMcuBoard } from './boardMeshes';
+import { createExtraPartMesh } from './extraPartsFactory';
 import type { PartType } from '../types/robotics';
 import type { ProceduralTextureSet } from './textures';
 
@@ -185,318 +187,16 @@ export function createPartMesh(
       break;
     }
 
-    case 'esp32': {
-      const pcbMat = new THREE.MeshStandardMaterial({
-        map: textures.pcbGreenMap,
-        metalness: 0.18,
-        roughness: 0.62,
-      });
-      const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 0.54), pcbMat);
-      pcb.position.y = 0.014;
-      group.add(pcb);
-
-      // Metallic RF shield can
-      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.042, 0.22), brushedSteelMat);
-      shield.position.set(0, 0.046, -0.06);
-      group.add(shield);
-
-      // PCB antenna trace
-      const ant = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.012, 0.09), new THREE.MeshStandardMaterial({ color: 0x11151c, roughness: 0.7 }));
-      ant.position.set(0, 0.032, -0.21);
-      group.add(ant);
-
-      // Micro-USB connector
-      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.038, 0.08), brushedSteelMat);
-      usb.position.set(0, 0.042, 0.24);
-      group.add(usb);
-
-      // Tactile EN/BOOT buttons
-      const btnGeo = new THREE.BoxGeometry(0.036, 0.02, 0.036);
-      const b1 = new THREE.Mesh(btnGeo, matteRubberMat);
-      b1.position.set(-0.08, 0.038, 0.2);
-      const b2 = b1.clone();
-      b2.position.x = 0.08;
-      group.add(b1, b2);
-
-      // Two rows of gold pin headers
-      const headerMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.25 });
-      const stripL = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.045, 0.44), headerMat);
-      stripL.position.set(-0.14, 0.032, 0);
-      const stripR = stripL.clone();
-      stripR.position.x = 0.14;
-      group.add(stripL, stripR);
-
-      // Status LED
-      const led = new THREE.Mesh(
-        new THREE.BoxGeometry(0.028, 0.016, 0.02),
-        new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 0.85 })
-      );
-      led.position.set(-0.05, 0.034, 0.12);
-      group.add(led);
-      break;
-    }
-
-    case 'arduino-uno': {
-      const pcbMat = new THREE.MeshStandardMaterial({ map: textures.pcbBlueMap, roughness: 0.58, metalness: 0.15 });
-      const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.03, 0.68), pcbMat);
-      pcb.position.y = 0.015;
-      group.add(pcb);
-
-      // Metallic USB-B port
-      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, 0.16), brushedSteelMat);
-      usb.position.set(-0.12, 0.08, -0.26);
-      group.add(usb);
-
-      // Black barrel jack
-      const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.16), matteRubberMat);
-      barrel.position.set(0.14, 0.075, -0.26);
-      group.add(barrel);
-
-      // DIP ATmega328P chip
-      const chip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 0.34), matteRubberMat);
-      chip.position.set(0.06, 0.048, 0.12);
-      group.add(chip);
-
-      // Crystal oscillator
-      const xtal = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.045, 10), brushedSteelMat);
-      xtal.rotation.x = Math.PI / 2;
-      xtal.scale.set(0.7, 1, 1.4);
-      xtal.position.set(-0.08, 0.042, 0.08);
-      group.add(xtal);
-
-      // Black female header rails
-      const hL = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.075, 0.5), matteRubberMat);
-      hL.position.set(-0.23, 0.055, 0.04);
-      const hR = hL.clone();
-      hR.position.x = 0.23;
-      group.add(hL, hR);
-
-      // Reset button
-      const rst = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.035, 12), new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 }));
-      rst.position.set(-0.19, 0.042, -0.18);
-      group.add(rst);
-      break;
-    }
-
-    case 'esp32-s3': {
-      const pcbMat = new THREE.MeshStandardMaterial({ map: textures.pcbBlackMap, roughness: 0.56, metalness: 0.22 });
-      const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.028, 0.64), pcbMat);
-      pcb.position.y = 0.014;
-      group.add(pcb);
-
-      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.046, 0.25), brushedSteelMat);
-      shield.position.set(0, 0.048, -0.09);
-      group.add(shield);
-
-      const ant = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.014, 0.1), darkMetalMat);
-      ant.position.set(0, 0.032, -0.25);
-      group.add(ant);
-
-      // Dual USB-C ports
-      const usbGeo = new THREE.BoxGeometry(0.1, 0.038, 0.075);
-      const u1 = new THREE.Mesh(usbGeo, brushedSteelMat);
-      u1.position.set(-0.085, 0.042, 0.29);
-      const u2 = u1.clone();
-      u2.position.x = 0.085;
-      group.add(u1, u2);
-
-      // NeoPixel RGB LED indicator
-      const rgb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.042, 0.022, 0.042),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.85 })
-      );
-      rgb.position.set(0, 0.038, 0.11);
-      group.add(rgb);
-
-      const headerMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.25 });
-      const sL = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.045, 0.54), headerMat);
-      sL.position.set(-0.16, 0.032, 0);
-      const sR = sL.clone();
-      sR.position.x = 0.16;
-      group.add(sL, sR);
-      break;
-    }
-
-    case 'esp32-c3': {
-      const pcb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.026, 0.32),
-        new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.6, metalness: 0.22 })
-      );
-      pcb.position.y = 0.013;
-      group.add(pcb);
-
-      const chip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.03, 0.11), brushedSteelMat);
-      chip.position.set(0, 0.036, -0.02);
-      group.add(chip);
-
-      const cerAnt = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.024, 0.036), amberAccentMat);
-      cerAnt.position.set(0, 0.034, -0.13);
-      group.add(cerAnt);
-
-      const usbc = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.036, 0.07), brushedSteelMat);
-      usbc.position.set(0, 0.038, 0.14);
-      group.add(usbc);
-      break;
-    }
-
-    case 'esp8266': {
-      const pcb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.028, 0.6),
-        new THREE.MeshStandardMaterial({ map: textures.pcbEsp8266Map, roughness: 0.58, metalness: 0.18 })
-      );
-      pcb.position.y = 0.014;
-      group.add(pcb);
-
-      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.042, 0.24), brushedSteelMat);
-      shield.position.set(0, 0.045, -0.07);
-      group.add(shield);
-
-      const zigAnt = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.01, 0.08), brassMat);
-      zigAnt.position.set(0, 0.032, -0.23);
-      group.add(zigAnt);
-
-      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.036, 0.08), brushedSteelMat);
-      usb.position.set(0, 0.04, 0.27);
-      group.add(usb);
-
-      const headerMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.25 });
-      const sL = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.045, 0.5), headerMat);
-      sL.position.set(-0.16, 0.032, 0);
-      const sR = sL.clone();
-      sR.position.x = 0.16;
-      group.add(sL, sR);
-      break;
-    }
-
-    case 'arduino-nano': {
-      const pcb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.026, 0.54),
-        new THREE.MeshStandardMaterial({ map: textures.pcbNanoMap, roughness: 0.55, metalness: 0.18 })
-      );
-      pcb.position.y = 0.013;
-      group.add(pcb);
-
-      // Rotated 45° TQFP ATmega328P chip
-      const chip = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.024, 0.095), matteRubberMat);
-      chip.rotation.y = Math.PI / 4;
-      chip.position.set(0, 0.035, -0.02);
-      group.add(chip);
-
-      const miniUsb = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.048, 0.09), brushedSteelMat);
-      miniUsb.position.set(0, 0.046, 0.24);
-      group.add(miniUsb);
-
-      const rst = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.026, 10), brushedSteelMat);
-      rst.position.set(0, 0.036, 0.1);
-      group.add(rst);
-
-      const headerMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.25 });
-      const sL = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.042, 0.46), headerMat);
-      sL.position.set(-0.095, 0.03, -0.01);
-      const sR = sL.clone();
-      sR.position.x = 0.095;
-      group.add(sL, sR);
-      break;
-    }
-
-    case 'arduino-mega': {
-      const pcb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.54, 0.032, 0.94),
-        new THREE.MeshStandardMaterial({ map: textures.pcbMegaMap, roughness: 0.55, metalness: 0.16 })
-      );
-      pcb.position.y = 0.016;
-      group.add(pcb);
-
-      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, 0.16), brushedSteelMat);
-      usb.position.set(-0.12, 0.08, -0.39);
-      group.add(usb);
-
-      const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.16), matteRubberMat);
-      barrel.position.set(0.14, 0.075, -0.39);
-      group.add(barrel);
-
-      // ATmega2560 large square TQFP chip
-      const chip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.028, 0.18), matteRubberMat);
-      chip.position.set(0, 0.042, -0.04);
-      group.add(chip);
-
-      const hL = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.075, 0.72), matteRubberMat);
-      hL.position.set(-0.24, 0.055, 0.03);
-      const hR = hL.clone();
-      hR.position.x = 0.24;
-      const hBack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.075, 0.055), matteRubberMat);
-      hBack.position.set(0, 0.055, 0.42);
-      group.add(hL, hR, hBack);
-      break;
-    }
-
-    case 'stm32-bluepill': {
-      const pcb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.26, 0.026, 0.58),
-        new THREE.MeshStandardMaterial({ map: textures.pcbStmMap, roughness: 0.48, metalness: 0.2 })
-      );
-      pcb.position.y = 0.013;
-      group.add(pcb);
-
-      const chip = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.026, 0.115), matteRubberMat);
-      chip.rotation.y = Math.PI / 4;
-      chip.position.set(0, 0.036, -0.05);
-      group.add(chip);
-
-      // Iconic yellow BOOT0 / BOOT1 jumper blocks
-      const jumperMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.42 });
-      const j1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.045, 0.04), jumperMat);
-      j1.position.set(0, 0.042, 0.12);
-      const j2 = j1.clone();
-      j2.position.z = 0.175;
-      group.add(j1, j2);
-
-      // Micro-USB + 4-pin SWD header
-      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.036, 0.075), brushedSteelMat);
-      usb.position.set(0, 0.04, 0.27);
-      const swd = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.035, 0.028), brassMat);
-      swd.position.set(0, 0.035, -0.25);
-      group.add(usb, swd);
-
-      const headerMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.25 });
-      const sL = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.042, 0.48), headerMat);
-      sL.position.set(-0.11, 0.03, 0);
-      const sR = sL.clone();
-      sR.position.x = 0.11;
-      group.add(sL, sR);
-      break;
-    }
-
+    case 'esp32':
+    case 'esp32-s3':
+    case 'esp32-c3':
+    case 'esp8266':
+    case 'arduino-uno':
+    case 'arduino-nano':
+    case 'arduino-mega':
+    case 'stm32-bluepill':
     case 'rpi-pico': {
-      const pcb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.26, 0.026, 0.56),
-        new THREE.MeshStandardMaterial({ map: textures.pcbPicoMap, roughness: 0.56, metalness: 0.16 })
-      );
-      pcb.position.y = 0.013;
-      group.add(pcb);
-
-      const rp2040 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.024, 0.1), matteRubberMat);
-      rp2040.position.set(0, 0.034, -0.02);
-      group.add(rp2040);
-
-      // Iconic white BOOTSEL tactile button
-      const bootsel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.025, 0.025, 0.028, 12),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 })
-      );
-      bootsel.position.set(-0.04, 0.036, 0.13);
-      group.add(bootsel);
-
-      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.036, 0.075), brushedSteelMat);
-      usb.position.set(0, 0.04, 0.25);
-      group.add(usb);
-
-      const headerMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.9, roughness: 0.25 });
-      const sL = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.032, 0.48), headerMat);
-      sL.position.set(-0.118, 0.022, 0);
-      const sR = sL.clone();
-      sR.position.x = 0.118;
-      group.add(sL, sR);
+      buildDetailedMcuBoard(type, textures, group, isSoftwareGl);
       break;
     }
 
@@ -800,6 +500,13 @@ export function createPartMesh(
       ribbon.position.set(0, 0.04, 0.045);
       ribbon.rotation.x = -0.7;
       group.add(ribbon);
+      break;
+    }
+
+    default: {
+      const extra = createExtraPartMesh(type, textures, group);
+      if (extra.wheelPivot) wheelPivot = extra.wheelPivot;
+      if (extra.propellerPivot) propellerPivot = extra.propellerPivot;
       break;
     }
   }

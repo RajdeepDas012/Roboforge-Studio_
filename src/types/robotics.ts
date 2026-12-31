@@ -1,6 +1,14 @@
-export type PartCategory = 'microcontrollers' | 'drivers' | 'actuators' | 'sensors' | 'chassis';
+export type PartCategory =
+  | 'microcontrollers'
+  | 'sensors'
+  | 'actuators'
+  | 'electronics'
+  | 'drivers'
+  | 'power'
+  | 'chassis';
 
 export type PartType =
+  // Microcontrollers (9)
   | 'esp32'
   | 'esp32-s3'
   | 'esp32-c3'
@@ -10,15 +18,59 @@ export type PartType =
   | 'arduino-mega'
   | 'stm32-bluepill'
   | 'rpi-pico'
-  | 'l298n'
-  | 'lipo-battery'
+  // Sensors (10)
+  | 'hc-sr04'
+  | 'camera-module'
+  | 'pir-sensor'
+  | 'ir-obstacle'
+  | 'mpu6050'
+  | 'dht22'
+  | 'ldr-sensor'
+  | 'bmp280'
+  | 'mq2-gas'
+  | 'tcs3200'
+  // Actuators (7)
   | 'bo-motor-wheel'
   | 'sg90-servo'
   | 'brushless-rotor'
-  | 'hc-sr04'
-  | 'camera-module'
+  | 'stepper-28byj'
+  | 'vibration-motor'
+  | 'piezo-buzzer'
+  | 'water-pump'
+  // Electronics & Displays (11)
+  | 'lcd-16x2'
+  | 'oled-ssd1306'
+  | 'seven-seg'
+  | 'led-red'
+  | 'led-rgb'
+  | 'neopixel-ring'
+  | 'pushbutton'
+  | 'potentiometer'
+  | 'slide-switch'
+  | 'resistor-220'
+  | 'relay-5v'
+  // Drivers & Prototyping (5)
+  | 'l298n'
+  | 'breadboard-half'
+  | 'uln2003'
+  | 'pca9685'
+  | 'pcf8574'
+  // Power Sources (7)
+  | 'lipo-battery'
+  | 'battery-9v'
+  | 'battery-aa4'
+  | 'holder-18650'
+  | 'solar-panel'
+  | 'lm2596-buck'
+  | 'usb-powerbank'
+  // Chassis & Mechanical (7)
   | '4wd-chassis'
-  | 'quad-chassis';
+  | 'quad-chassis'
+  | 'alu-beam'
+  | 'l-bracket'
+  | 'ball-caster'
+  | 'standoff-kit'
+  | 'mecanum-wheel';
 
 export type McuPartType =
   | 'esp32'

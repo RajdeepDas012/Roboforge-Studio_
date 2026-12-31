@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, RotateCw, Trash2, Unplug } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, RotateCw, Search, Trash2, Unplug, X } from 'lucide-react';
 import { CATEGORY_LABELS, getPartDef, PART_CATALOG } from '../sim/catalog';
 import type { AppMode, PartCategory, PartType, PlacedPart, WireConnection } from '../types/robotics';
 import { PartThumbnail } from './PartThumbnail';
@@ -18,7 +18,15 @@ interface LeftSidebarProps {
   onDeleteWire: (id: string) => void;
 }
 
-const CATEGORIES: PartCategory[] = ['microcontrollers', 'drivers', 'actuators', 'sensors', 'chassis'];
+const CATEGORIES: PartCategory[] = [
+  'microcontrollers',
+  'sensors',
+  'actuators',
+  'electronics',
+  'drivers',
+  'power',
+  'chassis',
+];
 
 export function LeftSidebar({
   mode,
@@ -33,13 +41,19 @@ export function LeftSidebar({
   onDeletePart,
   onDeleteWire,
 }: LeftSidebarProps) {
+  const [searchQuery, setSearchQuery] = useState('');
   const [openCategories, setOpenCategories] = useState<Record<PartCategory, boolean>>({
     microcontrollers: true,
-    drivers: true,
-    actuators: true,
     sensors: true,
+    actuators: true,
+    electronics: false,
+    drivers: false,
+    power: true,
     chassis: true,
   });
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
 
   const selectedPart = parts.find((p) => p.id === selectedPartId) ?? null;
 
@@ -50,7 +64,7 @@ export function LeftSidebar({
   const partLabelById = (id: string) => parts.find((p) => p.id === id)?.label ?? id;
 
   return (
-    <aside className="w-[258px] shrink-0 h-full bg-[#161a20] border-r border-[#2a323e] flex flex-col overflow-hidden">
+    <aside className="w-[258px] max-w-[82vw] shrink-0 h-full bg-[#161a20] border-r border-[#2a323e] flex flex-col overflow-hidden max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-2xl">
       <div className="px-4 py-3 border-b border-[#2a323e] flex items-center justify-between">
         <h2 className="font-display text-sm font-semibold tracking-tight text-[#eef2f6]">
           Components
@@ -60,11 +74,46 @@ export function LeftSidebar({
         </span>
       </div>
 
+      {/* Compact part search bar */}
+      <div className="px-2.5 pt-2 pb-1.5 border-b border-[#2a323e]/70 bg-[#14181d]">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-[#6c7a8c] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={`Search ${PART_CATALOG.length} parts…`}
+            aria-label="Search robotics components"
+            className="w-full h-7 pl-8 pr-7 rounded bg-[#1c222a] border border-[#2a323e] focus:border-[#e87d2a] outline-none text-xs text-[#eef2f6] placeholder:text-[#5c697a]"
+          />
+          {isSearching && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="p-0.5 text-[#6c7a8c] hover:text-[#eef2f6] absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Categorized parts list */}
       <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5">
         {CATEGORIES.map((cat) => {
-          const items = PART_CATALOG.filter((p) => p.category === cat);
-          const isOpen = openCategories[cat];
+          const items = PART_CATALOG.filter((p) => {
+            if (p.category !== cat) return false;
+            if (!isSearching) return true;
+            return (
+              p.name.toLowerCase().includes(normalizedQuery) ||
+              p.shortSpec.toLowerCase().includes(normalizedQuery) ||
+              p.description.toLowerCase().includes(normalizedQuery) ||
+              CATEGORY_LABELS[cat].toLowerCase().includes(normalizedQuery)
+            );
+          });
+          if (isSearching && items.length === 0) return null;
+          const isOpen = isSearching || openCategories[cat];
           return (
             <div key={cat}>
               <button
@@ -72,8 +121,11 @@ export function LeftSidebar({
                 onClick={() => toggleCategory(cat)}
                 className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-medium text-[#98a6b8] hover:text-[#eef2f6] rounded transition-colors cursor-pointer"
               >
-                <span>{CATEGORY_LABELS[cat]}</span>
-                {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                <span className="truncate">{CATEGORY_LABELS[cat]}</span>
+                <span className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[10px] font-mono tabular-nums text-[#6c7a8c]">{items.length}</span>
+                  {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                </span>
               </button>
               {isOpen && (
                 <div className="mt-0.5 space-y-1 pb-1">

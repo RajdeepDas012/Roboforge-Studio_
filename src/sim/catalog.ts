@@ -1,11 +1,15 @@
 import type { McuPartType, PartCategory, PartDefinition, PartType, PlacedPart, WireConnection } from '../types/robotics';
 
+import { EXTRA_PART_DEFINITIONS } from './partDefinitionsExtra';
+
 export const CATEGORY_LABELS: Record<PartCategory, string> = {
   microcontrollers: 'Microcontrollers',
-  drivers: 'Drivers & Power',
-  actuators: 'Actuators',
   sensors: 'Sensors',
-  chassis: 'Chassis',
+  actuators: 'Actuators',
+  electronics: 'Electronics & Displays',
+  drivers: 'Drivers & Boards',
+  power: 'Power Sources',
+  chassis: 'Chassis & Mechanical',
 };
 
 export const MCU_TYPES: McuPartType[] = [
@@ -201,7 +205,7 @@ export const PART_CATALOG: PartDefinition[] = [
   {
     type: 'lipo-battery',
     name: 'LiPo 3S Battery',
-    category: 'drivers',
+    category: 'power',
     shortSpec: '11.1V · 2200mAh',
     description: 'Rechargeable 3-cell lithium polymer pack with XT60 connector and balance lead.',
     defaultMountHeight: 0.26,
@@ -312,6 +316,7 @@ export const PART_CATALOG: PartDefinition[] = [
       { id: 'PDB-', label: 'PDB-', localPosition: [0.14, 0.18, 0], kind: 'ground', defaultColor: '#1f2937' },
     ],
   },
+  ...EXTRA_PART_DEFINITIONS,
 ];
 
 export function isMcuType(type: PartType): type is McuPartType {

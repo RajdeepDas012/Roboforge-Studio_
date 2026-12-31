@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Cable,
   Camera,
   Cloud,
   Compass,
   Eye,
+  Gamepad2,
   Grid3x3,
   LogOut,
   MousePointer2,
@@ -14,6 +19,7 @@ import {
   PanelRightOpen,
   Play,
   RotateCcw,
+  Square,
   Video,
   Wrench,
 } from 'lucide-react';
@@ -25,6 +31,12 @@ import { Viewport3D } from './components/Viewport3D';
 import { useFirebaseAuth } from './firebase/FirebaseProvider';
 import type { SavedRobotProject } from './firebase/projects';
 import { getPartDef, getPresetData, isMcuType } from './sim/catalog';
+import {
+  exportCombinedRunCsv,
+  exportSerialLogsCsv,
+  exportTelemetryCsv,
+  getZoneName,
+} from './sim/csvExport';
 import type {
   AppMode,
   BuildTool,
@@ -68,10 +80,15 @@ function makeId(prefix: string): string {
 export default function App() {
   const { user, signingIn, signInWithGoogle, signOutUser } = useFirebaseAuth();
 
-  // Workspace layout state
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  // Workspace layout state (collapse sidebars automatically on narrow mobile viewports)
+  const [leftOpen, setLeftOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 960 : true
+  );
+  const [rightOpen, setRightOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 960 : true
+  );
   const [cloudOpen, setCloudOpen] = useState(false);
+  const [showTouchPad, setShowTouchPad] = useState(false);
 
   // Project / Robot state
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -98,10 +115,13 @@ export default function App() {
   const [resetNonce, setResetNonce] = useState(0);
   const [frameNonce, setFrameNonce] = useState(0);
 
-  // Telemetry & Serial Console
+  // Telemetry & Serial Console + Post-Run CSV recording buffer
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [ultrasonicHistory, setUltrasonicHistory] = useState<number[]>(() => Array(32).fill(400));
   const [serialLogs, setSerialLogs] = useState<SerialEntry[]>([]);
+  const [recordedCount, setRecordedCount] = useState(0);
+  const [activeTouchDir, setActiveTouchDir] = useState<string | null>(null);
+  const telemetryHistoryRef = useRef<TelemetrySnapshot[]>([]);
   const serialIdRef = useRef(1);
 
   // Manual Override ref shared directly with physics loop
@@ -181,6 +201,11 @@ export default function App() {
     pushSerial('info', `Target board switched to ${def.name}.`, telemetry.simTime);
   }, [parts, pushSerial, telemetry.simTime]);
 
+  const resetRecording = useCallback(() => {
+    telemetryHistoryRef.current = [];
+    setRecordedCount(0);
+  }, []);
+
   const handleTelemetry = useCallback((snap: TelemetrySnapshot) => {
     setTelemetry(snap);
     setUltrasonicHistory((prev) => {
@@ -188,7 +213,29 @@ export default function App() {
       next.push(snap.ultrasonicCm);
       return next;
     });
+    const hist = telemetryHistoryRef.current;
+    if (hist.length >= 10000) {
+      hist.shift();
+    }
+    hist.push({
+      ...snap,
+      throttles: [...snap.throttles] as [number, number, number, number],
+      activePins: { ...snap.activePins },
+    });
+    setRecordedCount(hist.length);
   }, []);
+
+  const handleExportTelemetryCsv = useCallback(() => {
+    exportTelemetryCsv(telemetryHistoryRef.current, projectName);
+  }, [projectName]);
+
+  const handleExportSerialCsv = useCallback(() => {
+    exportSerialLogsCsv(serialLogs, projectName);
+  }, [serialLogs, projectName]);
+
+  const handleExportCombinedCsv = useCallback(() => {
+    exportCombinedRunCsv(telemetryHistoryRef.current, serialLogs, projectName);
+  }, [serialLogs, projectName]);
 
   const loadPreset = useCallback((key: PresetKey) => {
     const data = getPresetData(key);
@@ -202,11 +249,12 @@ export default function App() {
     setSelectedPartId(null);
     setPendingPin(null);
     setSerialLogs([]);
+    resetRecording();
     setUltrasonicHistory(Array(32).fill(400));
     setMode('build');
     setResetNonce((n) => n + 1);
     setFrameNonce((n) => n + 1);
-  }, []);
+  }, [resetRecording]);
 
   const handleLoadCloudProject = useCallback((proj: SavedRobotProject) => {
     setProjectId(proj.id);
@@ -219,10 +267,11 @@ export default function App() {
     setSelectedPartId(null);
     setPendingPin(null);
     setSerialLogs([]);
+    resetRecording();
     setMode('build');
     setResetNonce((n) => n + 1);
     setFrameNonce((n) => n + 1);
-  }, []);
+  }, [resetRecording]);
 
   const addPart = useCallback((type: PartType, customPos?: [number, number, number]) => {
     const def = getPartDef(type);
@@ -322,20 +371,53 @@ export default function App() {
 
   const handleUploadAndRun = useCallback(() => {
     setSerialLogs([]);
+    resetRecording();
     setMode('play');
     setManualEnabled(false);
     manualRef.current.overrideEnabled = false;
     setResetNonce((n) => n + 1);
     setRunNonce((n) => n + 1);
     setRightTab('serial');
-  }, []);
+  }, [resetRecording]);
 
   const toggleMode = useCallback((next: AppMode) => {
     setPendingPin(null);
     if (next === 'play') {
       setSerialLogs([]);
+      resetRecording();
     }
     setMode(next);
+  }, [resetRecording]);
+
+  const pressTouchControl = useCallback((fwd: number, turn: number, dirKey: string) => {
+    manualRef.current.overrideEnabled = true;
+    manualRef.current.forward = fwd;
+    manualRef.current.turn = turn;
+    manualRef.current.pitchCmd = fwd;
+    manualRef.current.rollCmd = turn;
+    setManualEnabled(true);
+    setActiveTouchDir(dirKey);
+  }, []);
+
+  const releaseTouchControl = useCallback(() => {
+    manualRef.current.forward = 0;
+    manualRef.current.turn = 0;
+    manualRef.current.pitchCmd = 0;
+    manualRef.current.rollCmd = 0;
+    setActiveTouchDir(null);
+  }, []);
+
+  const triggerTouchStop = useCallback(() => {
+    manualRef.current.overrideEnabled = true;
+    manualRef.current.forward = 0;
+    manualRef.current.turn = 0;
+    manualRef.current.pitchCmd = 0;
+    manualRef.current.rollCmd = 0;
+    manualRef.current.leftMotor = 0;
+    manualRef.current.rightMotor = 0;
+    manualRef.current.throttle = 0;
+    setManualEnabled(true);
+    setActiveTouchDir(null);
   }, []);
 
   const cycleCameraPreset = useCallback(() => {
@@ -360,16 +442,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mode, cycleCameraPreset]);
 
-  const currentZone =
-    telemetry.x < -12
-      ? 'City Grid'
-      : telemetry.x > 12
-      ? 'Warehouse'
-      : telemetry.z < -17
-      ? 'North Overpass'
-      : telemetry.z > 17
-      ? 'South Deck'
-      : 'Central Plaza';
+  const currentZone = getZoneName(telemetry.x, telemetry.z);
 
   return (
     <ErrorBoundary>
@@ -440,6 +513,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setSerialLogs([]);
+                  resetRecording();
                   setResetNonce((n) => n + 1);
                 }}
                 title="Reset Robot Transform"
@@ -508,7 +582,7 @@ export default function App() {
         </header>
 
         {/* 3-PANEL IDE BODY */}
-        <div className="flex-1 flex min-h-0 overflow-hidden">
+        <div className="relative flex-1 flex min-h-0 overflow-hidden">
           {leftOpen && (
             <LeftSidebar
               mode={mode}
@@ -635,6 +709,16 @@ export default function App() {
                     <Camera className="w-3.5 h-3.5" />
                     <span className="font-mono text-[10px]">C</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowTouchPad((v) => !v)}
+                    title="Toggle on-screen touch controls"
+                    className={`hidden md:flex items-center gap-1 px-2 py-1 rounded text-xs whitespace-nowrap cursor-pointer ${
+                      showTouchPad ? 'bg-[#e87d2a] text-[#111418]' : 'text-[#cbd5e1] hover:bg-[#232a34]'
+                    }`}
+                  >
+                    <Gamepad2 className="w-3.5 h-3.5" />
+                  </button>
                 </>
               )}
             </div>
@@ -675,29 +759,137 @@ export default function App() {
 
             {/* Compact Play Mode Telemetry Strip (solid rgba, static typography, no pulsing dots) */}
             {mode === 'play' && (
-              <div className="absolute bottom-3 left-3 z-10 px-3 py-2 rounded-md bg-[#161a20]/92 border border-[#2a323e] flex items-center gap-4 text-xs font-mono tabular-nums text-[#eef2f6]">
+              <div className="absolute bottom-3 left-3 z-10 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-md bg-[#161a20]/92 border border-[#2a323e] flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-4 text-[11px] sm:text-xs font-mono tabular-nums text-[#eef2f6] max-w-[calc(100vw-160px)] md:max-w-none">
                 <div>
-                  <span className="text-[#8594a6] mr-1.5">Zone</span>
+                  <span className="text-[#8594a6] mr-1">Zone</span>
                   <span>{currentZone}</span>
                 </div>
                 <div>
-                  <span className="text-[#8594a6] mr-1.5">Sonar</span>
+                  <span className="text-[#8594a6] mr-1">Sonar</span>
                   <span>{telemetry.ultrasonicCm.toFixed(0)} cm</span>
                 </div>
                 {telemetry.robotKind === 'drone' ? (
                   <div>
-                    <span className="text-[#8594a6] mr-1.5">Alt</span>
+                    <span className="text-[#8594a6] mr-1">Alt</span>
                     <span>{telemetry.altitudeM.toFixed(2)} m</span>
                   </div>
                 ) : (
                   <div>
-                    <span className="text-[#8594a6] mr-1.5">Speed</span>
+                    <span className="text-[#8594a6] mr-1">Spd</span>
                     <span>{telemetry.speedMs.toFixed(2)} m/s</span>
                   </div>
                 )}
-                <div>
-                  <span className="text-[#8594a6] mr-1.5">Hdg</span>
+                <div className="hidden sm:block">
+                  <span className="text-[#8594a6] mr-1">Hdg</span>
                   <span>{telemetry.yawDeg.toFixed(0)}°</span>
+                </div>
+              </div>
+            )}
+
+            {/* Mobile / Toggleable Compact On-Screen Controls (Play Mode) */}
+            {mode === 'play' && (
+              <div
+                className={`absolute bottom-3 right-3 z-20 flex flex-col items-end gap-1.5 touch-none select-none ${
+                  showTouchPad ? 'flex' : 'flex md:hidden'
+                }`}
+              >
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleManualEnabledChange(!manualEnabled)}
+                    className={`h-7 px-2 rounded border text-[10px] font-semibold cursor-pointer ${
+                      manualEnabled
+                        ? 'bg-[#e87d2a] text-[#111418] border-[#e87d2a]'
+                        : 'bg-[#161a20]/92 text-[#cbd5e1] border-[#2a323e]'
+                    }`}
+                  >
+                    {manualEnabled ? 'Manual' : 'Auto'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={triggerTouchStop}
+                    title="Emergency Stop"
+                    className="h-7 px-2 rounded bg-[#7f1d1d]/95 hover:bg-[#991b1b] border border-[#b91c1c] text-white text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <span>Stop</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#161a20]/90 border border-[#2a323e] shadow-lg">
+                  <div />
+                  <button
+                    type="button"
+                    aria-label="Drive forward"
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      pressTouchControl(1, 0, 'up');
+                    }}
+                    onPointerUp={releaseTouchControl}
+                    onPointerCancel={releaseTouchControl}
+                    onPointerLeave={releaseTouchControl}
+                    className={`w-9 h-9 rounded border flex items-center justify-center cursor-pointer ${
+                      activeTouchDir === 'up'
+                        ? 'bg-[#e87d2a] text-[#111418] border-[#e87d2a]'
+                        : 'bg-[#1c222a] text-[#eef2f6] border-[#2a323e]'
+                    }`}
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                  <div />
+                  <button
+                    type="button"
+                    aria-label="Steer left"
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      pressTouchControl(0, -1, 'left');
+                    }}
+                    onPointerUp={releaseTouchControl}
+                    onPointerCancel={releaseTouchControl}
+                    onPointerLeave={releaseTouchControl}
+                    className={`w-9 h-9 rounded border flex items-center justify-center cursor-pointer ${
+                      activeTouchDir === 'left'
+                        ? 'bg-[#e87d2a] text-[#111418] border-[#e87d2a]'
+                        : 'bg-[#1c222a] text-[#eef2f6] border-[#2a323e]'
+                    }`}
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Drive backward"
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      pressTouchControl(-1, 0, 'down');
+                    }}
+                    onPointerUp={releaseTouchControl}
+                    onPointerCancel={releaseTouchControl}
+                    onPointerLeave={releaseTouchControl}
+                    className={`w-9 h-9 rounded border flex items-center justify-center cursor-pointer ${
+                      activeTouchDir === 'down'
+                        ? 'bg-[#e87d2a] text-[#111418] border-[#e87d2a]'
+                        : 'bg-[#1c222a] text-[#eef2f6] border-[#2a323e]'
+                    }`}
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Steer right"
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      pressTouchControl(0, 1, 'right');
+                    }}
+                    onPointerUp={releaseTouchControl}
+                    onPointerCancel={releaseTouchControl}
+                    onPointerLeave={releaseTouchControl}
+                    className={`w-9 h-9 rounded border flex items-center justify-center cursor-pointer ${
+                      activeTouchDir === 'right'
+                        ? 'bg-[#e87d2a] text-[#111418] border-[#e87d2a]'
+                        : 'bg-[#1c222a] text-[#eef2f6] border-[#2a323e]'
+                    }`}
+                  >
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             )}
@@ -725,6 +917,10 @@ export default function App() {
               onChangeBoard={handleChangeBoard}
               detectedLanguage={detectedLanguage}
               codeWarnings={codeWarnings}
+              recordedSampleCount={recordedCount}
+              onExportTelemetryCsv={handleExportTelemetryCsv}
+              onExportSerialCsv={handleExportSerialCsv}
+              onExportCombinedCsv={handleExportCombinedCsv}
             />
           )}
         </div>

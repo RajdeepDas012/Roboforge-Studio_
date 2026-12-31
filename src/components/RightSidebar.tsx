@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUp,
   Code2,
+  Download,
   Gamepad2,
   Play,
   Send,
@@ -46,6 +47,10 @@ interface RightSidebarProps {
   onChangeBoard: (type: McuPartType) => void;
   detectedLanguage: 'arduino-cpp' | 'hybrid-js';
   codeWarnings: string[];
+  recordedSampleCount: number;
+  onExportTelemetryCsv: () => void;
+  onExportSerialCsv: () => void;
+  onExportCombinedCsv: () => void;
 }
 
 interface AssistantMessage {
@@ -101,6 +106,10 @@ export function RightSidebar({
   onChangeBoard,
   detectedLanguage,
   codeWarnings,
+  recordedSampleCount,
+  onExportTelemetryCsv,
+  onExportSerialCsv,
+  onExportCombinedCsv,
 }: RightSidebarProps) {
   const [autoScroll, setAutoScroll] = useState(true);
   const serialEndRef = useRef<HTMLDivElement>(null);
@@ -260,7 +269,7 @@ export function RightSidebar({
     .join(' ');
 
   return (
-    <aside className="w-[376px] shrink-0 h-full bg-[#161a20] border-l border-[#2a323e] flex flex-col overflow-hidden">
+    <aside className="w-[376px] max-w-[92vw] shrink-0 h-full bg-[#161a20] border-l border-[#2a323e] flex flex-col overflow-hidden max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-30 max-md:shadow-2xl">
       {/* Tab Bar */}
       <div className="px-2 pt-2 border-b border-[#2a323e] flex items-center gap-1 bg-[#14181d]">
         {(
@@ -452,6 +461,48 @@ export function RightSidebar({
                   .join(' · ')}
               </div>
             )}
+          </div>
+
+          {/* Post-Run Engineering CSV Export Bar */}
+          <div className="px-3 py-2 border-b border-[#2a323e] bg-[#161b22] flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[10px] text-[#8594a6] truncate">
+                Recorded: <span className="font-mono tabular-nums text-[#eef2f6]">{recordedSampleCount}</span> pts ·{' '}
+                <span className="font-mono tabular-nums text-[#eef2f6]">{serialLogs.length}</span> logs
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={onExportTelemetryCsv}
+                disabled={recordedSampleCount === 0}
+                title="Download telemetry samples as CSV"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-[#1f2630] hover:bg-[#2a3442] border border-[#2f3a48] text-[10px] font-medium text-[#cbd5e1] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>Telemetry</span>
+              </button>
+              <button
+                type="button"
+                onClick={onExportSerialCsv}
+                disabled={serialLogs.length === 0}
+                title="Download serial console logs as CSV"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-[#1f2630] hover:bg-[#2a3442] border border-[#2f3a48] text-[10px] font-medium text-[#cbd5e1] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>Logs</span>
+              </button>
+              <button
+                type="button"
+                onClick={onExportCombinedCsv}
+                disabled={recordedSampleCount === 0 && serialLogs.length === 0}
+                title="Download merged telemetry + serial CSV for analysis"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-[#e87d2a] hover:bg-[#f28d3b] text-[#111418] text-[10px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>All CSV</span>
+              </button>
+            </div>
           </div>
 
           {/* Serial Console Header */}
