@@ -1,10 +1,12 @@
 {
+  "projectId": "my-privet-projects",
+  "appId": "1:366195117684:web:14b5478060cc934c5c8b21",
   "apiKey": "AIzaSyDgmRuwmkxUT5rjqVmVZWqx2oMVfupMEaU",
   "authDomain": "my-privet-projects.firebaseapp.com",
-  "projectId": "my-privet-projects",
+  "firestoreDatabaseId": "(default)",
   "storageBucket": "my-privet-projects.firebasestorage.app",
   "messagingSenderId": "366195117684",
-  "appId": "1:366195117684:web:14b5478060cc934c5c8b21",
   "measurementId": "G-EL61Y0DBEJ",
-  "firestoreDatabaseId": "(default)"
+  "oAuthClientId": "366195117684-vs0s58f5uhd72vni48o16bte3bre5tu0.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }
